@@ -2109,6 +2109,7 @@ int f2fs_gc_range(struct f2fs_sb_info *sbi,
 	if (unlikely(f2fs_cp_error(sbi)))
 		return -EIO;
 
+	stat_inc_gc_call_count(sbi, FOREGROUND);
 	for (segno = start_seg; segno <= end_seg; segno += SEGS_PER_SEC(sbi)) {
 		struct sit_info *sit_i = SIT_I(sbi);
 		unsigned int secno = GET_SEC_FROM_SEG(sbi, segno);
