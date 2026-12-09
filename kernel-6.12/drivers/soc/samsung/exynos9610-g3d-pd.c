@@ -52,9 +52,9 @@
 #define G3D_POLL_LOOPS		100
 #define G3D_POLL_US		100
 
-static bool allow_power_off;
+static bool allow_power_off = true;
 module_param(allow_power_off, bool, 0644);
-MODULE_PARM_DESC(allow_power_off, "Allow the manual debugfs power off/on test");
+MODULE_PARM_DESC(allow_power_off, "Allow G3D power domain off/on transitions");
 
 enum g3d_block {
 	G3D_BLK_CMU,
@@ -91,11 +91,12 @@ static DEFINE_MUTEX(g3d_lock);
 static bool g3d_is_off;
 
 static struct g3d_reg g3d_saved[] = {
+	{ .off = 0x0000 },	/* PLL_LOCKTIME_PLL_G3D */
 	{ .off = 0x0100 },	/* PLL_CON0_MUX_CLKCMU_G3D_SWITCH_USER */
-	{ .off = 0x0120 },	/* PLL_CON0_PLL_G3D */
 	{ .off = 0x0124 },	/* PLL_CON1_PLL_G3D */
 	{ .off = 0x0128 },	/* PLL_CON2_PLL_G3D */
 	{ .off = 0x0130 },	/* PLL_CON4_PLL_G3D */
+	{ .off = 0x0120 },	/* PLL_CON0_PLL_G3D (enable last) */
 	{ .off = 0x0800 },	/* G3D_CMU_G3D_CONTROLLER_OPTION */
 	{ .off = 0x0820 },	/* G3D_SHORTSTOP */
 	{ .off = 0x1004 },	/* CLK_CON_MUX_MUX_CLK_G3D_BUSD */
@@ -129,6 +130,12 @@ static int g3d_wait_status(u32 want)
 {
 	int i;
 
+	for (i = 0; i < 20; i++) {
+		if ((readl_relaxed(pmu + PMU_G3D_STATUS) & G3D_ON_MASK) == want)
+			return 0;
+		udelay(5);
+	}
+
 	for (i = 0; i < G3D_POLL_LOOPS; i++) {
 		if ((readl_relaxed(pmu + PMU_G3D_STATUS) & G3D_ON_MASK) == want)
 			return 0;
@@ -152,9 +159,52 @@ static void g3d_save_state(void)
 static void g3d_restore_state(void)
 {
 	unsigned int i;
+	u32 busd_val = 0;
+	bool has_busd = false;
 
-	for (i = 0; i < ARRAY_SIZE(g3d_saved); i++)
+	/* Park MUX_CLK_G3D_BUSD on SW_USER (OSCCLK) before touching PLL_G3D. */
+	g3d_update(cmu_g3d, 0x1004, BIT(0), BIT(0));
+	{
+		int j;
+
+		for (j = 0; j < 200; j++) {
+			if (!(readl_relaxed(cmu_g3d + 0x1004) & BIT(16)))
+				break;
+			udelay(1);
+		}
+	}
+
+	for (i = 0; i < ARRAY_SIZE(g3d_saved); i++) {
+		if (g3d_saved[i].blk == G3D_BLK_CMU && g3d_saved[i].off == 0x1004) {
+			busd_val = g3d_saved[i].val;
+			has_busd = true;
+			continue;
+		}
 		writel_relaxed(g3d_saved[i].val, g3d_saved[i].base + g3d_saved[i].off);
+	}
+
+	if (readl_relaxed(cmu_g3d + CMU_G3D_PLL_CON0) & BIT(31)) {
+		int j;
+
+		for (j = 0; j < 300; j++) {
+			if (readl_relaxed(cmu_g3d + CMU_G3D_PLL_CON0) & BIT(29))
+				break;
+			udelay(1);
+		}
+		if (j == 300)
+			pr_warn("exynos9610-g3d: PLL_G3D lock timeout on restore\n");
+	}
+
+	if (has_busd) {
+		int j;
+
+		writel_relaxed(busd_val, cmu_g3d + 0x1004);
+		for (j = 0; j < 200; j++) {
+			if (!(readl_relaxed(cmu_g3d + 0x1004) & BIT(16)))
+				break;
+			udelay(1);
+		}
+	}
 }
 
 static int g3d_power_off(void)
@@ -266,7 +316,7 @@ static int g3d_dump_show(struct seq_file *s, void *unused)
 		u32 pll = readl_relaxed(cmu_g3d + CMU_G3D_PLL_CON0);
 
 		seq_printf(s, "cmu  PLL_CON0           0x0120 = 0x%08x (lock=%u enable=%u)\n",
-			   pll, (pll >> 29) & 1, (pll >> 4) & 1);
+			   pll, (pll >> 29) & 1, (pll >> 31) & 1);
 		seq_printf(s, "cmu  QCH_CON_G3D_QCH    0x301c = 0x%08x\n",
 			   readl_relaxed(cmu_g3d + CMU_G3D_QCH_G3D));
 	} else {
