@@ -8259,6 +8259,7 @@ static int ufshcd_scsi_add_wlus(struct ufs_hba *hba)
 	}
 	ufshcd_blk_pm_runtime_init(sdev_rpmb);
 	scsi_device_put(sdev_rpmb);
+	ufs_rpmb_register(hba, sdev_rpmb);
 
 	sdev_boot = __scsi_add_device(hba->host, 0, 0,
 		ufshcd_upiu_wlun_to_scsi_wlun(UFS_UPIU_BOOT_WLUN), NULL);
@@ -10553,6 +10554,7 @@ static void ufshcd_wl_shutdown(struct device *dev)
  */
 void ufshcd_remove(struct ufs_hba *hba)
 {
+	ufs_rpmb_unregister(hba);
 	if (hba->ufs_device_wlun)
 		ufshcd_rpm_get_sync(hba);
 	ufs_hwmon_remove(hba);
