@@ -225,6 +225,111 @@ static const struct exynos_pmu_data gs101_pmu_data = {
 	.pmu_secure = true
 };
 
+static const struct exynos_pmu_data exynos9610_pmu_data;
+
+static void exynos9610_sysreg_set(phys_addr_t paddr, u32 mask, u32 val)
+{
+	void __iomem *base = ioremap(paddr & ~0xfffULL, SZ_4K);
+	u32 off = paddr & 0xfff;
+	u32 v;
+
+	if (!base)
+		return;
+	v = (readl(base + off) & ~mask) | (val & mask);
+	writel(v, base + off);
+	iounmap(base);
+}
+
+static void exynos9610_pmu_init(void)
+{
+	struct regmap *pmu = pmu_context->pmureg;
+	static const struct {
+		u32 off;
+		u32 mask;
+		u32 val;
+	} pmu_lpm_seq[] = {
+		{ 0x2c88, 0x3, 0x2 },		/* TOP_PWR_OPTION */
+		{ 0x2ca8, 0x3, 0x2 },		/* TOP_PWR_MIF_OPTION */
+		{ 0x2cc8, 0x3, 0x2 },		/* TOP_PWR_APM_OPTION */
+		{ 0x2ce8, 0x3, 0x2 },		/* TOP_PWR_SHUB_OPTION */
+		{ 0x3408, 0x3, 0x2 },		/* MEMORY_TOP_OPTION */
+		{ 0x3428, 0x3, 0x2 },		/* MEMORY_MIF_TOP_OPTION */
+		{ 0x3448, 0x3, 0x2 },		/* MEMORY_APM_TOP_OPTION */
+		{ 0x3468, 0x3, 0x2 },		/* MEMORY_HOSTIRAM_OPTION */
+		{ 0x3488, 0x3, 0x2 },		/* MEMORY_SHUB_TOP0_OPTION */
+		{ 0x34a8, 0x3, 0x2 },		/* MEMORY_SHUB_TOP1_OPTION */
+		{ 0x330c, BIT(31) | BIT(8), BIT(31) | BIT(8) }, /* PS_HOLD_CONTROL */
+		{ 0x371c, 0xfffff, 0x0 },	/* TCXO_DURATION3 */
+		{ 0x361c, 0xfffff, 0x1200 },	/* EXT_REGULATOR_SUB_DURATION3 */
+		{ 0x363c, 0xfffff, 0x1200 },	/* EXT_REGULATOR_MAIN_DURATION3 */
+		{ 0x365c, 0xfffff, 0x900 },	/* EXT_REGULATOR_CON_DURATION3 */
+		{ 0x12c8, 0x1, 0x0 },		/* EXT_REGULATOR_CON */
+		{ 0x0120, 0x7, 0x7 },		/* UP_SCHEDULER */
+		{ 0x0420, (0xffff << 16) | 0x1, (0x20 << 16) | 0x1 }, /* RESET_LPI_TIMEOUT */
+		{ 0x3928, 0x1, 0x0 },		/* CLEANY_BUS_CP_OPTION */
+		{ 0x3a28, 0x1, 0x0 },		/* CLEANY_BUS_GNSS_OPTION */
+		{ 0x3b28, 0x1, 0x0 },		/* CLEANY_BUS_WLBT_OPTION */
+		{ 0x39c8, 0x1, 0x1 },		/* CP_DUMP_PC_OPTION */
+		{ 0x39d8, 0xff << 8, 0xf << 8 }, /* CP_DUMP_PC_DURATION2 */
+		{ 0x8204, BIT(15), BIT(15) },	/* CENTRAL_SEQ_SOC_DOWN_IRQ_OPTION1 */
+		{ 0x8210, BIT(2), BIT(2) },	/* CENTRAL_SEQ_SOC_DOWN_IRQ_OPTION0 */
+		{ 0x8224, BIT(15), BIT(15) },	/* CENTRAL_SEQ_MIF_DOWN_IRQ_OPTION1 */
+		{ 0x8230, BIT(2), BIT(2) },	/* CENTRAL_SEQ_MIF_DOWN_IRQ_OPTION0 */
+		{ 0x110c, 0x1, 0x1 },		/* CLKSTOP_CMU_SHUB */
+		{ 0x112c, 0x1, 0x0 },		/* FORCE_AUTOCLKGATE_CMU_SHUB */
+		{ 0x113c, 0x1, 0x0 },		/* DISABLE_PLL_CMU_SHUB */
+		{ 0x114c, 0x3, 0x3 },		/* RESET_CMU_SHUB */
+		{ 0x115c, 0x1, 0x0 },		/* LPI_RESIDUAL_CMU_SHUB */
+		{ 0x116c, 0x3, 0x3 },		/* RETENTION_OTP_SHUB */
+		{ 0x118c, 0x7, 0x0 },		/* TOP_BUS_SHUB */
+		{ 0x119c, 0x7, 0x7 },		/* TOP_PWR_SHUB */
+		{ 0x11b0, 0x3, 0x3 },		/* LOGIC_RESET_SHUB */
+		{ 0x11d0, 0x1, 0x0 },		/* OSCCLK_GATE_SHUB */
+		{ 0x11e8, 0x3, 0x3 },		/* TOP_RETENTION_SHUB */
+		{ 0x1238, 0x1, 0x1 },		/* PAD_RETENTION_SHUB */
+		{ 0x1290, 0x3, 0x0 },		/* MEMORY_SHUB_TOP0 */
+		{ 0x1294, 0x3, 0x0 },		/* MEMORY_SHUB_TOP1 */
+		{ 0x13a4, 0x1, 0x1 },		/* RESET_SUBCPU_SHUB */
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(pmu_lpm_seq); i++)
+		regmap_update_bits(pmu, pmu_lpm_seq[i].off,
+				   pmu_lpm_seq[i].mask, pmu_lpm_seq[i].val);
+
+	exynos9610_sysreg_set(0x12100850, 0x1, 0x1);		/* CMU_HCHGEN_CLKMUX */
+	exynos9610_sysreg_set(0x10400850, 0x1, 0x1);		/* MIF0_HCHGEN_CLKMUX */
+	exynos9610_sysreg_set(0x10500850, 0x1, 0x1);		/* MIF1_HCHGEN_CLKMUX */
+	exynos9610_sysreg_set(0x120f0850, 0x1, 0x1);		/* CORE_HCHGEN_CLKMUX_GIC */
+	exynos9610_sysreg_set(0x10900850, 0x1, 0x1);		/* CPUCL0_HCHGEN_CLKMUX */
+	exynos9610_sysreg_set(0x10800850, 0x1, 0x1);		/* CPUCL1_HCHGEN_CLKMUX */
+	exynos9610_sysreg_set(0x14980840, 0x1, 0x1);		/* DISPAUD_HCHGEN_CLKMUX */
+	exynos9610_sysreg_set(0x11810104, 0xffffffff, 0xffffffff); /* SYSREG_APM */
+	exynos9610_sysreg_set(0x11810108, 0xffffffff, 0x0);
+	exynos9610_sysreg_set(0x12010104, 0xffffffff, 0xffffffff); /* SYSREG_CORE */
+	exynos9610_sysreg_set(0x12010108, 0xffffffff, 0x0);
+	exynos9610_sysreg_set(0x10910104, 0xffffffff, 0xffffffff); /* SYSREG_CPUCL0 */
+	exynos9610_sysreg_set(0x10910108, 0xffffffff, 0x0);
+	exynos9610_sysreg_set(0x10810104, 0xffffffff, 0xffffffff); /* SYSREG_CPUCL1 */
+	exynos9610_sysreg_set(0x10810108, 0xffffffff, 0x0);
+	exynos9610_sysreg_set(0x14810104, 0xffffffff, 0xffffffff); /* SYSREG_DISPAUD */
+	exynos9610_sysreg_set(0x14810108, 0xffffffff, 0x0);
+	exynos9610_sysreg_set(0x13410104, 0xffffffff, 0xffffffff); /* SYSREG_FSYS */
+	exynos9610_sysreg_set(0x10010104, 0xffffffff, 0xffffffff); /* SYSREG_PERI */
+	exynos9610_sysreg_set(0x11010104, 0xffffffff, 0xffffffff); /* SYSREG_SHUB */
+	exynos9610_sysreg_set(0x11010108, 0xffffffff, 0x0);
+	exynos9610_sysreg_set(0x10410104, 0xffffffff, 0xffffffff); /* SYSREG_MIF0 */
+	exynos9610_sysreg_set(0x10510104, 0xffffffff, 0xffffffff); /* SYSREG_MIF1 */
+	exynos9610_sysreg_set(0x12200000, BIT(3), 0);		/* ctrl_ovr */
+	exynos9610_sysreg_set(0x1044001c, 0xffffffff, 0xffffffff); /* DMC0 CG_CONTROL */
+	exynos9610_sysreg_set(0x1054001c, 0xffffffff, 0xffffffff); /* DMC1 CG_CONTROL */
+	pr_info("exynos9610-pmu: applied LPM/LPI/HWACG init\n");
+}
+
+static const struct exynos_pmu_data exynos9610_pmu_data = {
+	.pmu_init = exynos9610_pmu_init,
+};
+
 /*
  * PMU platform driver and devicetree bindings.
  */
@@ -258,6 +363,9 @@ static const struct of_device_id exynos_pmu_of_device_ids[] = {
 		.compatible = "samsung,exynos7-pmu",
 	}, {
 		.compatible = "samsung,exynos850-pmu",
+	}, {
+		.compatible = "samsung,exynos9610-pmu",
+		.data = &exynos9610_pmu_data,
 	},
 	{ /*sentinel*/ },
 };
