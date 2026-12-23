@@ -100,6 +100,9 @@ struct exynos9610_cpucl {
 	unsigned int pending_uv;
 	struct delayed_work rail_work;
 	unsigned int *uvolt;
+	u32 *pmsk;
+	u8 pll_stable_misses;
+	bool pll_stable_broken;
 };
 
 static bool volt_scale = true;
@@ -127,8 +130,6 @@ MODULE_PARM_DESC(boost_only, "Only ever raise the CPU rails, never lower them");
 static unsigned int buck_step = 8;
 module_param(buck_step, uint, 0644);
 MODULE_PARM_DESC(buck_step, "Max rail change per debugfs write, in 6.25 mV steps");
-
-static DEFINE_MUTEX(cpucl_relock_lock);
 
 static void __iomem *cpucl_ect_base;
 static struct exynos9610_cpucl *clusters;
@@ -258,6 +259,7 @@ static bool cpucl_pll_start(struct exynos9610_cpucl *c, u32 pmsk)
 {
 	void __iomem *con0 = c->base + c->pll_con0;
 	u32 val;
+	int i;
 
 	writel(FIELD_GET(PLL_P_MASK, pmsk) * CPUCL_PLL_LOCK_CYCLES,
 	       c->base + CPUCL_PLL_LOCKTIME);
@@ -267,7 +269,26 @@ static bool cpucl_pll_start(struct exynos9610_cpucl *c, u32 pmsk)
 	val |= pmsk | PLL_OUT_SEL | PLL_ENABLE;
 	writel(val, con0);
 
-	udelay(CPUCL_PLL_LOCK_UDELAY);
+	if (c->pll_stable_broken) {
+		udelay(50);
+	} else {
+		bool stable = false;
+
+		for (i = 0; i < 60; i++) {
+			if (readl(con0) & PLL_STABLE) {
+				stable = true;
+				break;
+			}
+			udelay(5);
+		}
+		if (stable) {
+			c->pll_stable_misses = 0;
+		} else if (++c->pll_stable_misses >= 3) {
+			c->pll_stable_broken = true;
+			pr_info("cpucl: %s PLL_STABLE never asserts, using fixed 50us lock wait\n",
+				c->name);
+		}
+	}
 
 	return (readl(con0) & (PLL_M_MASK | PLL_P_MASK | PLL_S_MASK |
 			       PLL_ENABLE | PLL_OUT_SEL)) ==
@@ -282,29 +303,32 @@ static bool cpucl_pll_set(struct exynos9610_cpucl *c, u32 pmsk)
 	return cpucl_pll_start(c, pmsk);
 }
 
-static int cpucl_relock(struct exynos9610_cpucl *c, unsigned long hz)
+static int cpucl_relock(struct exynos9610_cpucl *c, unsigned long hz,
+			u32 new_con0)
 {
 	void __iomem *mux = c->base + CPUCL_MUX_PLL;
-	u32 new_con0, boot_con0;
+	u32 boot_con0;
 	bool ok;
 	int ret;
 
 	if (hz < CPUCL_MIN_HZ || hz > c->max_hz)
 		return -EINVAL;
 
-	new_con0 = cpucl_rate_to_con0(c, hz, readl(c->base + c->pll_con0));
+	if (!new_con0)
+		new_con0 = cpucl_rate_to_con0(c, hz,
+					      readl(c->base + c->pll_con0));
 	if (!new_con0)
 		return -EINVAL;
-
-	guard(mutex)(&cpucl_relock_lock);
 
 	writel(readl(mux) | MUX_PLL_SEL, mux);
 	ret = cpucl_wait_clear(mux, MUX_PLL_BUSY);
 	if (ret)
 		return ret;
 
-	if (!(readl(mux) & MUX_PLL_SEL))
+	if (!(readl(mux) & MUX_PLL_SEL)) {
+		cpucl_mux_restore(c, mux);
 		return -EIO;
+	}
 	udelay(5);
 
 	ok = cpucl_pll_set(c, new_con0);
@@ -377,10 +401,14 @@ static int cpucl_buck_slew(struct exynos9610_cpucl *c, unsigned int uvolt,
 	ops = &c->acpm->ops.pmic_ops;
 	sel = (uvolt - CPUCL_BUCK_MIN_UV) / CPUCL_BUCK_STEP_UV;
 
-	ret = ops->read_reg(c->acpm, CPUCL_PMIC_CHAN, CPUCL_PMIC_TYPE,
-			    c->buck_reg, 0, &old);
-	if (ret)
-		return ret;
+	if (!loud && !max_step && c->applied_uv >= CPUCL_BUCK_MIN_UV) {
+		old = (c->applied_uv - CPUCL_BUCK_MIN_UV) / CPUCL_BUCK_STEP_UV;
+	} else {
+		ret = ops->read_reg(c->acpm, CPUCL_PMIC_CHAN, CPUCL_PMIC_TYPE,
+				    c->buck_reg, 0, &old);
+		if (ret)
+			return ret;
+	}
 	if (old == sel)
 		return 0;
 
@@ -449,6 +477,7 @@ static void cpucl_rail_work(struct work_struct *work)
 
 	ret = cpucl_buck_set(c, uvolt, false);
 	if (ret < 0) {
+		c->applied_uv = 0;
 		pr_warn("cpucl: %s could not drop to %u uV\n", c->name, uvolt);
 		return;
 	}
@@ -458,12 +487,14 @@ static void cpucl_rail_work(struct work_struct *work)
 		c->n_rail++;
 }
 
-static int cpucl_set_rate(struct exynos9610_cpucl *c, unsigned long hz)
+static int cpucl_set_rate_idx(struct exynos9610_cpucl *c, unsigned long hz,
+			      int idx)
 {
 	unsigned long ceiling = cpucl_ceiling_hz(c);
 	unsigned int uvolt, boot_uv;
 	unsigned long cur;
 	bool raising;
+	u32 pmsk = 0;
 	int ret;
 
 	if (hz > ceiling)
@@ -479,7 +510,14 @@ static int cpucl_set_rate(struct exynos9610_cpucl *c, unsigned long hz)
 		return 0;
 	}
 
-	uvolt = volt_scale ? cpucl_rail_uv(c, cpucl_uvolt_for(c, hz)) : 0;
+	if (idx >= 0) {
+		uvolt = (volt_scale && c->uvolt) ?
+			cpucl_rail_uv(c, c->uvolt[idx]) : 0;
+		if (c->pmsk)
+			pmsk = c->pmsk[idx];
+	} else {
+		uvolt = volt_scale ? cpucl_rail_uv(c, cpucl_uvolt_for(c, hz)) : 0;
+	}
 	boot_uv = volt_scale ? cpucl_rail_uv(c, cpucl_uvolt_for(c, c->boot_hz)) : 0;
 	raising = hz > cur;
 
@@ -491,14 +529,16 @@ static int cpucl_set_rate(struct exynos9610_cpucl *c, unsigned long hz)
 		c->pending_uv = 0;
 
 		ret = cpucl_buck_set(c, uvolt, true);
-		if (ret < 0)
+		if (ret < 0) {
+			c->applied_uv = 0;
 			return ret;
+		}
 		c->applied_uv = uvolt;
 		if (ret)
 			c->n_rail++;
 	}
 
-	ret = cpucl_relock(c, hz);
+	ret = cpucl_relock(c, hz, pmsk);
 	if (ret) {
 		if (raising && boot_uv && !boost_only) {
 			int bret = cpucl_buck_set(c, boot_uv, true);
@@ -507,6 +547,8 @@ static int cpucl_set_rate(struct exynos9610_cpucl *c, unsigned long hz)
 				c->applied_uv = boot_uv;
 				if (bret)
 					c->n_rail++;
+			} else {
+				c->applied_uv = 0;
 			}
 		}
 		return ret;
@@ -525,6 +567,11 @@ static int cpucl_set_rate(struct exynos9610_cpucl *c, unsigned long hz)
 	}
 
 	return 0;
+}
+
+static int cpucl_set_rate(struct exynos9610_cpucl *c, unsigned long hz)
+{
+	return cpucl_set_rate_idx(c, hz, -1);
 }
 
 static u8 cpucl_ect_u8(unsigned int off)
@@ -610,7 +657,7 @@ static int cpucl_asv_group(unsigned int cluster)
 	word = readl(efuse);
 	iounmap(efuse);
 
-	if (cluster == 0) {
+	if (cluster == 1) {
 		grp = FIELD_GET(GENMASK(3, 0), word);
 		modify = FIELD_GET(CPUCL_ASV_MODIFY_MASK, word);
 	} else {
@@ -618,8 +665,11 @@ static int cpucl_asv_group(unsigned int cluster)
 		modify = FIELD_GET(GENMASK(23, 20), word);
 	}
 
-	if (modify > 7)
-		return -ERANGE;
+	if (modify > 7) {
+		int smod = (int)modify - 16;
+
+		return max(0, (int)grp + smod);
+	}
 
 	return grp + modify;
 }
@@ -730,7 +780,8 @@ static int cpucl_ect_table(struct exynos9610_cpucl *c)
 
 	c->table = kcalloc(count + 1, sizeof(*c->table), GFP_KERNEL);
 	c->uvolt = kcalloc(count, sizeof(*c->uvolt), GFP_KERNEL);
-	if (!c->table || !c->uvolt) {
+	c->pmsk = kcalloc(count, sizeof(*c->pmsk), GFP_KERNEL);
+	if (!c->table || !c->uvolt || !c->pmsk) {
 		ret = -ENOMEM;
 		goto out_free;
 	}
@@ -747,6 +798,7 @@ static int cpucl_ect_table(struct exynos9610_cpucl *c)
 		c->table[i].frequency = min;
 		c->table[i].driver_data = i;
 		c->uvolt[i] = uv[idx];
+		c->pmsk[i] = cpucl_rate_to_con0(c, (unsigned long)min * 1000, 0);
 		khz[idx] = 0;
 	}
 	c->table[count].frequency = CPUFREQ_TABLE_END;
@@ -761,58 +813,15 @@ out_free:
 
 static int cpucl_build_table(struct exynos9610_cpucl *c)
 {
-	unsigned int count = 0, i, j;
-	unsigned long *rates;
-	u32 cur;
-	int ret = 0;
-
-	rates = kcalloc(17, sizeof(*rates), GFP_KERNEL);
-	if (!rates)
+	c->table = kcalloc(2, sizeof(*c->table), GFP_KERNEL);
+	if (!c->table)
 		return -ENOMEM;
 
-	cur = c->orig_con0;
-	for (i = 1; i <= 10; i++) {
-		unsigned long hz = c->boot_hz / 10 * i;
-		u32 con0 = cpucl_rate_to_con0(c, hz, cur);
+	c->table[0].frequency = c->boot_hz / 1000;
+	c->table[0].driver_data = 0;
+	c->table[1].frequency = CPUFREQ_TABLE_END;
 
-		if (!con0)
-			continue;
-		hz = cpucl_pll_rate(con0);
-		if (hz > c->boot_hz)
-			continue;
-
-		for (j = 0; j < count; j++)
-			if (rates[j] == hz)
-				break;
-		if (j == count)
-			rates[count++] = hz;
-	}
-
-	c->table = kcalloc(count + 1, sizeof(*c->table), GFP_KERNEL);
-	if (!c->table) {
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	for (i = 0; i < count; i++) {
-		unsigned long min = ULONG_MAX;
-		unsigned int idx = 0, k;
-
-		for (k = 0; k < count; k++) {
-			if (rates[k] < min) {
-				min = rates[k];
-				idx = k;
-			}
-		}
-		c->table[i].frequency = min / 1000;
-		c->table[i].driver_data = i;
-		rates[idx] = ULONG_MAX;
-	}
-	c->table[count].frequency = CPUFREQ_TABLE_END;
-
-out:
-	kfree(rates);
-	return ret;
+	return 0;
 }
 
 static struct exynos9610_cpucl *cpucl_for_cpu(unsigned int cpu)
@@ -835,6 +844,10 @@ static int cpucl_cpufreq_init(struct cpufreq_policy *policy)
 
 	policy->cpuinfo.transition_latency = 500 * NSEC_PER_USEC;
 	policy->transition_delay_us = 10000;
+
+	if (!exynos_pm_qos_request_active(&c->mif_qos))
+		exynos_pm_qos_add_request(&c->mif_qos,
+					  PM_QOS_BUS_THROUGHPUT, 0);
 
 	cpumask_copy(policy->cpus, &c->cpus);
 	policy->freq_table = c->table;
@@ -906,18 +919,16 @@ static int cpucl_cpufreq_target(struct cpufreq_policy *policy,
 		pr_debug_once("cpucl: %s capped at the boot rate, not armed\n",
 			      c->name);
 		hz = c->boot_hz;
+		index = -1;
 	}
 
 	mif_khz = cpucl_mif_floor_khz(c->id, hz / 1000);
-	if (!exynos_pm_qos_request_active(&c->mif_qos))
-		exynos_pm_qos_add_request(&c->mif_qos,
-					  PM_QOS_BUS_THROUGHPUT, 0);
 	if (mif_khz > c->cur_mif_khz) {
 		exynos_pm_qos_update_request(&c->mif_qos, mif_khz);
 		c->cur_mif_khz = mif_khz;
 	}
 
-	ret = cpucl_set_rate(c, hz);
+	ret = cpucl_set_rate_idx(c, hz, index);
 	if (ret)
 		mif_khz = cpucl_mif_floor_khz(c->id, c->cur_hz / 1000);
 
@@ -1366,8 +1377,10 @@ static void cpucl_drop_table(struct exynos9610_cpucl *c)
 {
 	kfree(c->table);
 	kfree(c->uvolt);
+	kfree(c->pmsk);
 	c->table = NULL;
 	c->uvolt = NULL;
+	c->pmsk = NULL;
 }
 
 static int cpucl_probe(struct platform_device *pdev)
