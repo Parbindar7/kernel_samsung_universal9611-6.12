@@ -61,7 +61,7 @@ enum { C2A_ON, C2A_OFF };
 static DEFINE_MUTEX(reset_mutex);
 static DEFINE_MUTEX(pmu_shutdown_mutex);
 
-#ifdef CONFIG_SENSORS_SSP
+#if IS_ENABLED(CONFIG_SENSORS_SSP)
 int contexthub_get_token(struct contexthub_ipc_info *ipc)
 #else
 static int contexthub_get_token(struct contexthub_ipc_info *ipc)
@@ -73,8 +73,11 @@ static int contexthub_get_token(struct contexthub_ipc_info *ipc)
 	atomic_inc(&ipc->in_use_ipc);
 	return 0;
 }
+#if IS_ENABLED(CONFIG_SENSORS_SSP)
+EXPORT_SYMBOL_GPL(contexthub_get_token);
+#endif
 
-#ifdef CONFIG_SENSORS_SSP
+#if IS_ENABLED(CONFIG_SENSORS_SSP)
 void contexthub_put_token(struct contexthub_ipc_info *ipc)
 #else
 static void contexthub_put_token(struct contexthub_ipc_info *ipc)
@@ -82,6 +85,9 @@ static void contexthub_put_token(struct contexthub_ipc_info *ipc)
 {
 	atomic_dec(&ipc->in_use_ipc);
 }
+#if IS_ENABLED(CONFIG_SENSORS_SSP)
+EXPORT_SYMBOL_GPL(contexthub_put_token);
+#endif
 
 /* host interface functions */
 int contexthub_is_run(struct contexthub_ipc_info *ipc)
@@ -1885,3 +1891,8 @@ module_exit(nanohub_mailbox_cleanup);
 MODULE_LICENSE("GPL v2");
 MODULE_DESCRIPTION("Exynos contexthub mailbox Driver");
 MODULE_AUTHOR("Boojin Kim <boojin.kim@samsung.com>");
+
+EXPORT_SYMBOL_GPL(contexthub_ipc_read);
+EXPORT_SYMBOL_GPL(contexthub_ipc_write);
+EXPORT_SYMBOL_GPL(contexthub_ipc_write_event);
+EXPORT_SYMBOL_GPL(contexthub_reset);

@@ -330,7 +330,7 @@ int contexthub_wakeup(struct contexthub_ipc_info *data, int evt);
 int contexthub_request(struct contexthub_ipc_info *ipc);
 void contexthub_release(struct contexthub_ipc_info *ipc);
 
-#ifdef CONFIG_SENSORS_SSP
+#if IS_ENABLED(CONFIG_SENSORS_SSP)
 int contexthub_get_token(struct contexthub_ipc_info *ipc);
 void contexthub_put_token(struct contexthub_ipc_info *ipc);
 #endif

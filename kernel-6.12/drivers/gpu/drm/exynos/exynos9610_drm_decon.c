@@ -1210,10 +1210,17 @@ static int decon9610_probe(struct platform_device *pdev)
 		dpp_np = of_parse_phandle(dev->of_node, "samsung,dpp", i);
 		if (!dpp_np)
 			break;
-		ctx->wins[i].dma_regs = of_iomap(dpp_np, 0);
-		ctx->wins[i].dpp_regs = of_iomap(dpp_np, 1);
-		if (i == 0 && !ctx->dma_common)
-			ctx->dma_common = of_iomap(dpp_np, 2);
+		ctx->wins[i].dma_regs = devm_of_iomap(dev, dpp_np, 0, NULL);
+		if (IS_ERR(ctx->wins[i].dma_regs))
+			ctx->wins[i].dma_regs = NULL;
+		ctx->wins[i].dpp_regs = devm_of_iomap(dev, dpp_np, 1, NULL);
+		if (IS_ERR(ctx->wins[i].dpp_regs))
+			ctx->wins[i].dpp_regs = NULL;
+		if (i == 0 && !ctx->dma_common) {
+			ctx->dma_common = devm_of_iomap(dev, dpp_np, 2, NULL);
+			if (IS_ERR(ctx->dma_common))
+				ctx->dma_common = NULL;
+		}
 		ctx->wins[i].ch_id = decon9610_win_ch_map[i];
 		of_node_put(dpp_np);
 	}

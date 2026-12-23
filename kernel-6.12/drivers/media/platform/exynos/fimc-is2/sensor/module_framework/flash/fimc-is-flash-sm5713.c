@@ -337,7 +337,11 @@ static struct platform_driver sensor_flash_sm5713_platform_driver = {
 	}
 };
 
+#ifdef MODULE
+int __init sensor_flash_sm5713_init(void)
+#else
 static int __init sensor_flash_sm5713_init(void)
+#endif
 {
 	int ret;
 
@@ -348,4 +352,6 @@ static int __init sensor_flash_sm5713_init(void)
 
 	return ret;
 }
+#ifndef MODULE
 late_initcall_sync(sensor_flash_sm5713_init);
+#endif
