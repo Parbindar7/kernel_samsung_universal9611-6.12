@@ -13,6 +13,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/sec_class.h>
 #include <linux/sysfs.h>
+#include <drm/drm_panel.h>
 
 #define MIP_R0_INFO			0x01
 #define MIP_R1_INFO_PRODUCT_NAME	0x00
@@ -60,6 +61,7 @@ struct mss100_ts {
 	struct regulator *vdd;
 	struct mutex lock;
 	struct completion resume_done;
+	struct drm_panel_follower panel_follower;
 	u32 max_x;
 	u32 max_y;
 	u16 event_format;
@@ -72,6 +74,9 @@ struct mss100_ts {
 	bool ear_detect;
 	bool lp_mode;
 	bool irq_wake;
+	bool irq_disabled;
+	bool panel_off;
+	bool lp_wake_consumed;
 	int cmd_state;
 	char cmd_result[128];
 };
@@ -191,7 +196,7 @@ static int mss100_set_power_state(struct mss100_ts *ts, u8 mode)
 	if (ret)
 		return ret;
 
-	if (rbuf != mode) {
+	if ((rbuf & 0x0f) != mode) {
 		dev_warn(&ts->client->dev,
 			 "power state mismatch: wanted %u got 0x%02x\n",
 			 mode, rbuf);
@@ -199,6 +204,22 @@ static int mss100_set_power_state(struct mss100_ts *ts, u8 mode)
 	}
 
 	return 0;
+}
+
+static void mss100_enable_irq(struct mss100_ts *ts)
+{
+	if (ts->client->irq > 0 && ts->irq_disabled) {
+		enable_irq(ts->client->irq);
+		ts->irq_disabled = false;
+	}
+}
+
+static void mss100_disable_irq(struct mss100_ts *ts)
+{
+	if (ts->client->irq > 0 && !ts->irq_disabled) {
+		disable_irq(ts->client->irq);
+		ts->irq_disabled = true;
+	}
 }
 
 static void mss100_update_irq_wake(struct mss100_ts *ts, bool enable)
@@ -227,6 +248,10 @@ static int mss100_set_lp_mode(struct mss100_ts *ts, bool enter)
 				 "sponge AOD write failed: %d\n", ret);
 
 		ret = mss100_set_power_state(ts, TO_LOWPOWER_MODE);
+		if (ret) {
+			msleep(20);
+			ret = mss100_set_power_state(ts, TO_LOWPOWER_MODE);
+		}
 		if (ret)
 			dev_warn(&ts->client->dev,
 				 "enter LP mode failed: %d\n", ret);
@@ -240,6 +265,10 @@ static int mss100_set_lp_mode(struct mss100_ts *ts, bool enter)
 	mss100_update_irq_wake(ts, false);
 	WRITE_ONCE(ts->lp_mode, false);
 	ret = mss100_set_power_state(ts, TO_TOUCH_MODE);
+	if (ret) {
+		msleep(20);
+		ret = mss100_set_power_state(ts, TO_TOUCH_MODE);
+	}
 	if (ret)
 		dev_warn(&ts->client->dev,
 			 "exit LP mode failed: %d\n", ret);
@@ -247,7 +276,7 @@ static int mss100_set_lp_mode(struct mss100_ts *ts, bool enter)
 	return ret;
 }
 
-static void mss100_drain_lp_gesture(struct mss100_ts *ts)
+static bool mss100_drain_lp_gesture(struct mss100_ts *ts)
 {
 	u8 info = 0;
 	u8 buf[MSS100_MAX_PACKET_BYTES];
@@ -257,16 +286,16 @@ static void mss100_drain_lp_gesture(struct mss100_ts *ts)
 	ret = mss100_i2c_read(ts->client, MIP_R0_EVENT,
 			      MIP_R1_EVENT_PACKET_INFO, &info, 1);
 	if (ret || !(info >> 7))
-		return;
+		return false;
 
 	sz = info & 0x7f;
 	if (!sz || sz > sizeof(buf))
-		return;
+		return false;
 
 	ret = mss100_i2c_read(ts->client, MIP_R0_EVENT,
 			      MIP_R1_EVENT_PACKET_DATA, buf, sz);
 	if (ret)
-		return;
+		return false;
 
 	dev_info(&ts->client->dev,
 		 "LPM alert sz=%u b0=0x%02x b1=0x%02x b2=0x%02x b3=0x%02x\n",
@@ -288,6 +317,7 @@ static void mss100_drain_lp_gesture(struct mss100_ts *ts)
 			input_sync(ts->input);
 		}
 	}
+	return true;
 }
 
 static irqreturn_t mss100_irq_handler(int irq, void *dev_id)
@@ -308,9 +338,11 @@ static irqreturn_t mss100_irq_handler(int irq, void *dev_id)
 					     "LPM resume wait failed: %d\n", ret);
 			return IRQ_HANDLED;
 		}
-		/* If resume() already drained the LPM packet and exited LPM, stop here. */
-		if (!READ_ONCE(ts->lp_mode))
+		/* If resume() already drained the LPM packet, stop here. */
+		if (!READ_ONCE(ts->lp_mode) || READ_ONCE(ts->lp_wake_consumed)) {
+			WRITE_ONCE(ts->lp_wake_consumed, false);
 			return IRQ_HANDLED;
+		}
 	}
 
 	ret = mss100_i2c_read(ts->client, MIP_R0_EVENT,
@@ -449,15 +481,25 @@ static ssize_t enabled_store(struct device *dev,
 	mutex_lock(&ts->lock);
 	if (enable != ts->enabled) {
 		if (enable) {
-			if (ts->lp_mode)
-				mss100_set_lp_mode(ts, false);
-			else if (ts->client->irq > 0)
-				enable_irq(ts->client->irq);
-		} else {
-			if (ts->aot_enable) {
+			if (!ts->panel_off) {
+				if (ts->lp_mode)
+					mss100_set_lp_mode(ts, false);
+				else
+					mss100_enable_irq(ts);
+			} else if (ts->aot_enable && !ts->lp_mode) {
+				mss100_enable_irq(ts);
 				mss100_set_lp_mode(ts, true);
-			} else if (ts->client->irq > 0) {
-				disable_irq(ts->client->irq);
+			}
+		} else {
+			if (ts->aot_enable && ts->client->irq > 0) {
+				if (!ts->lp_mode) {
+					mss100_enable_irq(ts);
+					mss100_set_lp_mode(ts, true);
+				}
+			} else {
+				if (ts->lp_mode)
+					mss100_set_lp_mode(ts, false);
+				mss100_disable_irq(ts);
 				mss100_clear_input(ts);
 			}
 		}
@@ -515,6 +557,16 @@ static ssize_t cmd_store(struct device *dev, struct device_attribute *attr,
 					     &flag, 1) == 0) {
 			ts->lowpower_flag = flag;
 			ts->aot_enable = en;
+			if (ts->panel_off) {
+				if (en && !ts->lp_mode) {
+					mss100_enable_irq(ts);
+					mss100_set_lp_mode(ts, true);
+				} else if (!en && ts->lp_mode) {
+					mss100_set_lp_mode(ts, false);
+					mss100_disable_irq(ts);
+					mss100_clear_input(ts);
+				}
+			}
 			ts->cmd_state = SEC_CMD_STATUS_OK;
 			snprintf(ts->cmd_result, sizeof(ts->cmd_result),
 				 "aot_enable:OK\n");
@@ -599,6 +651,52 @@ static struct attribute *mss100_sec_attrs[] = {
 
 static const struct attribute_group mss100_sec_attr_group = {
 	.attrs = mss100_sec_attrs,
+};
+
+static int mss100_panel_enabled(struct drm_panel_follower *follower)
+{
+	struct mss100_ts *ts = container_of(follower, struct mss100_ts,
+					    panel_follower);
+
+	mutex_lock(&ts->lock);
+	ts->panel_off = false;
+	WRITE_ONCE(ts->lp_wake_consumed, false);
+	if (ts->lp_mode) {
+		mss100_drain_lp_gesture(ts);
+		if (ts->enabled)
+			mss100_set_lp_mode(ts, false);
+	} else if (ts->enabled) {
+		mss100_enable_irq(ts);
+	}
+	mutex_unlock(&ts->lock);
+
+	return 0;
+}
+
+static int mss100_panel_disabling(struct drm_panel_follower *follower)
+{
+	struct mss100_ts *ts = container_of(follower, struct mss100_ts,
+					    panel_follower);
+
+	mutex_lock(&ts->lock);
+	ts->panel_off = true;
+	if (!ts->lp_mode) {
+		if (ts->aot_enable && ts->client->irq > 0) {
+			mss100_enable_irq(ts);
+			mss100_set_lp_mode(ts, true);
+		} else if (ts->enabled) {
+			mss100_disable_irq(ts);
+			mss100_clear_input(ts);
+		}
+	}
+	mutex_unlock(&ts->lock);
+
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs mss100_panel_follower_funcs = {
+	.panel_enabled = mss100_panel_enabled,
+	.panel_disabling = mss100_panel_disabling,
 };
 
 static int mss100_probe(struct i2c_client *client)
@@ -693,6 +791,14 @@ static int mss100_probe(struct i2c_client *client)
 					     "failed to request irq\n");
 	}
 
+	if (drm_is_panel_follower(dev)) {
+		ts->panel_follower.funcs = &mss100_panel_follower_funcs;
+		ret = devm_drm_panel_add_follower(dev, &ts->panel_follower);
+		if (ret && ret != -ENODEV)
+			return dev_err_probe(dev, ret,
+					     "failed to add panel follower\n");
+	}
+
 	if (sysfs_create_file(&ts->input->dev.kobj, &dev_attr_enabled.attr))
 		dev_warn(dev, "failed to create input enabled sysfs\n");
 
@@ -718,15 +824,15 @@ static int mss100_suspend(struct device *dev)
 	struct mss100_ts *ts = dev_get_drvdata(dev);
 
 	mutex_lock(&ts->lock);
+	WRITE_ONCE(ts->lp_wake_consumed, false);
 	reinit_completion(&ts->resume_done);
 	if (ts->lp_mode) {
 		mss100_update_irq_wake(ts, true);
+	} else if (ts->aot_enable && ts->client->irq > 0) {
+		mss100_enable_irq(ts);
+		mss100_set_lp_mode(ts, true);
 	} else if (ts->enabled) {
-		if (ts->aot_enable && ts->client->irq > 0) {
-			mss100_set_lp_mode(ts, true);
-		} else if (ts->client->irq > 0) {
-			disable_irq(ts->client->irq);
-		}
+		mss100_disable_irq(ts);
 	}
 	mutex_unlock(&ts->lock);
 
@@ -738,13 +844,15 @@ static int mss100_resume(struct device *dev)
 	struct mss100_ts *ts = dev_get_drvdata(dev);
 
 	mutex_lock(&ts->lock);
-	if (ts->enabled) {
-		if (ts->lp_mode) {
-			/* Read pending 0xF1 sponge DT2W packet before TO_TOUCH_MODE clears it */
-			mss100_drain_lp_gesture(ts);
+	if (ts->lp_mode) {
+		/* Read pending 0xF1 sponge DT2W packet before exiting LPM */
+		if (mss100_drain_lp_gesture(ts))
+			WRITE_ONCE(ts->lp_wake_consumed, true);
+		/* Stay in LPM if panel is still off (non-DT2W wake) */
+		if (!ts->panel_off && ts->enabled)
 			mss100_set_lp_mode(ts, false);
-		} else if (ts->client->irq > 0)
-			enable_irq(ts->client->irq);
+	} else if (ts->enabled && !ts->panel_off) {
+		mss100_enable_irq(ts);
 	}
 	complete_all(&ts->resume_done);
 	mutex_unlock(&ts->lock);
