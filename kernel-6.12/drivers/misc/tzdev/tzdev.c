@@ -581,9 +581,7 @@ uiwsock_initialization_failed:
 #ifdef CONFIG_TZDEV_KTHREADS_SMPBOOT
 extern int tz_kthread_pool_init(void);
 #endif
-#ifdef CONFIG_TZDEV_SRPMB
 extern struct platform_driver tz_srpmb_driver;
-#endif
 extern int tz_ree_time_init(void);
 #ifdef CONFIG_ION_FD2PHYS
 extern int ionfd2phys_init(void);
@@ -605,9 +603,7 @@ static int __init tzdev_module_init(void)
 #ifdef CONFIG_ION_FD2PHYS
 	ionfd2phys_init();
 #endif
-#ifdef CONFIG_TZDEV_SRPMB
 	platform_driver_register(&tz_srpmb_driver);
-#endif
 	return 0;
 }
 module_init(tzdev_module_init);

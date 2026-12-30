@@ -66,6 +66,9 @@ static long samsung_pll_round_rate(struct clk_hw *hw,
 	return rate_table[i - 1].rate;
 }
 
+#ifdef MODULE
+static bool pll_early_timeout;
+#else
 static bool pll_early_timeout = true;
 
 static int __init samsung_pll_disable_early_timeout(void)
@@ -74,6 +77,7 @@ static int __init samsung_pll_disable_early_timeout(void)
 	return 0;
 }
 arch_initcall(samsung_pll_disable_early_timeout);
+#endif
 
 /* Wait until the PLL is locked */
 static int samsung_pll_lock_wait(struct samsung_clk_pll *pll,
@@ -93,7 +97,11 @@ static int samsung_pll_lock_wait(struct samsung_clk_pll *pll,
 	 * Exynos SoC variants. Single register read time was usually in range
 	 * 0.4...1.5 us, never less than 0.4 us.
 	 */
+#ifdef MODULE
+	if (true) {
+#else
 	if (pll_early_timeout || timekeeping_suspended) {
+#endif
 		i = PLL_TIMEOUT_LOOPS;
 		while (i-- > 0) {
 			if (readl_relaxed(pll->con_reg) & reg_mask)

@@ -1113,9 +1113,24 @@ out:
 	return ret;
 }
 
+#ifdef MODULE
+asm(
+".section .rodata, \"a\"\n"
+".balign 8\n"
+".global _shub_bl_fw_start\n"
+"_shub_bl_fw_start:\n"
+".incbin \"/home/parbinder/parb/kernel/samsung/universal9611/kernel-6.12/firmware/sensorhub/shub_bl.fw\"\n"
+".global _shub_bl_fw_end\n"
+"_shub_bl_fw_end:\n"
+".previous\n"
+);
+extern const u8 _shub_bl_fw_start[];
+extern const u8 _shub_bl_fw_end[];
+#endif
+
 int contexthub_download_image(struct contexthub_ipc_info *ipc, enum ipc_region reg)
 {
-	const struct firmware *entry;
+	const struct firmware *entry = NULL;
 	int ret;
 
 	dev_info(ipc->dev, "%s: enter for bl:%d\n", __func__, reg == IPC_REG_BL);
@@ -1143,6 +1158,16 @@ int contexthub_download_image(struct contexthub_ipc_info *ipc, enum ipc_region r
 		ret = -EINVAL;
 
 	if (ret) {
+#ifdef MODULE
+		if (reg == IPC_REG_BL) {
+			size_t sz = (size_t)(_shub_bl_fw_end - _shub_bl_fw_start);
+
+			memcpy(ipc_get_base(reg), _shub_bl_fw_start, sz);
+			dev_info(ipc->dev, "%s: bl:1, embedded bin(size:%zu)\n",
+				 __func__, sz);
+			return 0;
+		}
+#endif
 		dev_err(ipc->dev, "%s, bl(%d) request_firmware failed\n",
 			__func__, reg == IPC_REG_BL);
 		return ret;

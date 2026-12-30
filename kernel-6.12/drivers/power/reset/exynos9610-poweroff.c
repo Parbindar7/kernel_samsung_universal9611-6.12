@@ -71,8 +71,10 @@ static int exynos9610_poweroff_probe(struct platform_device *pdev)
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Missing mask\n");
 
-	ret = devm_register_power_off_handler(&pdev->dev,
-					      exynos9610_poweroff_handler, pwr);
+	ret = devm_register_sys_off_handler(&pdev->dev,
+					    SYS_OFF_MODE_POWER_OFF,
+					    SYS_OFF_PRIO_DEFAULT,
+					    exynos9610_poweroff_handler, pwr);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret,
 				     "Failed to register power off handler\n");

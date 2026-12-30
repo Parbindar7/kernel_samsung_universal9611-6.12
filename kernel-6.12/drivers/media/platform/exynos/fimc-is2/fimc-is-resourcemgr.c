@@ -1824,7 +1824,7 @@ int fimc_is_resource_get(struct fimc_is_resourcemgr *resourcemgr, u32 rsc_type)
 #if defined(CONFIG_SOC_EXYNOS8895) || defined(DISABLE_CORE_IDLE_STATE)
 			/* CPU idle on/off */
 			info("%s: call cpuidle_pause()\n", __func__);
-			cpuidle_pause();
+			cpuidle_pause_and_lock();
 #endif
 
 #ifdef CONFIG_EXYNOS_BTS
@@ -2028,7 +2028,7 @@ int fimc_is_resource_put(struct fimc_is_resourcemgr *resourcemgr, u32 rsc_type)
 #if defined(CONFIG_SOC_EXYNOS8895) || defined(DISABLE_CORE_IDLE_STATE)
 			/* CPU idle on/off */
 			info("%s: call cpuidle_resume()\n", __func__);
-			cpuidle_resume();
+			cpuidle_resume_and_unlock();
 #endif
 
 #ifdef CONFIG_EXYNOS_BTS

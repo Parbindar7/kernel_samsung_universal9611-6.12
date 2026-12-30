@@ -3895,3 +3895,4 @@ module_platform_driver(sc_driver);
 MODULE_AUTHOR("Sunyoung, Kang <sy0816.kang@samsung.com>");
 MODULE_DESCRIPTION("EXYNOS m2m scaler driver");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS(DMA_BUF);

@@ -174,6 +174,21 @@ static bool is_exist_force_update_fw(void)
 }
 #endif
 
+#ifdef MODULE
+asm(
+".section .rodata, \"a\"\n"
+".balign 8\n"
+".global _shub_os_fw_start\n"
+"_shub_os_fw_start:\n"
+".incbin \"/home/parbinder/parb/kernel/samsung/universal9611/kernel-6.12/firmware/sensorhub/shub_ramen_m31.fw\"\n"
+".global _shub_os_fw_end\n"
+"_shub_os_fw_end:\n"
+".previous\n"
+);
+extern const u8 _shub_os_fw_start[];
+extern const u8 _shub_os_fw_end[];
+#endif
+
 int download_sensorhub_firmware(struct ssp_data *data, struct device *dev, void *addr)
 {
 	int ret = 0;
@@ -206,15 +221,22 @@ int download_sensorhub_firmware(struct ssp_data *data, struct device *dev, void 
 			ssp_infof("download %s", data->fw_name);
 			ret = request_firmware(&entry, data->fw_name, dev);
 			if (ret) {
+#ifdef MODULE
+				data->fw_type = FW_TYPE_BIN;
+				fw_size = (int)(_shub_os_fw_end - _shub_os_fw_start);
+				fw_buf = (char *)_shub_os_fw_start;
+				ssp_infof("using embedded %s (size:%d)", data->fw_name, fw_size);
+#else
 				ssp_errf("request_firmware failed %d", ret);
 				data->fw_type = FW_TYPE_NONE;
 				release_firmware(entry);
 				return -EINVAL;
+#endif
+			} else {
+				data->fw_type = FW_TYPE_BIN;
+				fw_size = (int)entry->size;
+				fw_buf = (char *)entry->data;
 			}
-
-			data->fw_type = FW_TYPE_BIN;
-			fw_size = (int)entry->size;
-			fw_buf = (char *)entry->data;
 		}
 	}
 

@@ -14,7 +14,7 @@ tzdev_drv-y := lib/circ_buf.o lib/circ_buf_packet.o \
 	tz_iwsock.o tz_mem.o tz_platform.o tz_ree_time.o tz_uiwsock.o \
 	tzdev.o umem.o
 
-tzdev_drv-$(CONFIG_TZDEV_SRPMB)		+= tz_srpmb.o
+tzdev_drv-y				+= tz_srpmb.o
 tzdev_drv-$(CONFIG_TZDEV_KTHREADS_NOTIFIER) += tz_kthread_pool_notifier.o
 tzdev_drv-$(CONFIG_TZDEV_KTHREADS_SMPBOOT)  += tz_kthread_pool_smpboot.o
 

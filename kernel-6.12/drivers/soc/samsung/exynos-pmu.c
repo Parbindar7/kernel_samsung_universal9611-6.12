@@ -565,4 +565,9 @@ static int __init exynos_pmu_init(void)
 	return platform_driver_register(&exynos_pmu_driver);
 
 }
+#ifdef MODULE
+module_init(exynos_pmu_init);
+MODULE_LICENSE("GPL");
+#else
 postcore_initcall(exynos_pmu_init);
+#endif

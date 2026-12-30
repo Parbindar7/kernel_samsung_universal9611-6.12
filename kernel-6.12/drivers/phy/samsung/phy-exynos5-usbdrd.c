@@ -1899,9 +1899,8 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
 					   GFP_KERNEL);
 	if (!phy_drd->regulators)
 		return -ENOMEM;
-	regulator_bulk_set_supply_names(phy_drd->regulators,
-					drv_data->regulator_names,
-					drv_data->n_regulators);
+	for (i = 0; i < drv_data->n_regulators; i++)
+		phy_drd->regulators[i].supply = drv_data->regulator_names[i];
 	ret = devm_regulator_bulk_get(dev, drv_data->n_regulators,
 				      phy_drd->regulators);
 	if (ret)

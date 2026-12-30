@@ -25,6 +25,7 @@
 #include <linux/spinlock.h>
 #include <linux/regmap.h>
 #include <linux/err.h>
+#include <linux/mfd/syscon.h>
 #include <linux/soc/samsung/exynos-pmu.h>
 #include <linux/soc/samsung/exynos-regs-pmu.h>
 
@@ -1005,7 +1006,11 @@ exynos_retention_init(struct samsung_pinctrl_drv_data *drvdata,
 	if (!ctrl)
 		return ERR_PTR(-ENOMEM);
 
+#ifdef MODULE
+	pmu_regs = syscon_regmap_lookup_by_compatible("samsung,exynos9610-pmu");
+#else
 	pmu_regs = exynos_get_pmu_regmap();
+#endif
 	if (IS_ERR(pmu_regs))
 		return ERR_CAST(pmu_regs);
 

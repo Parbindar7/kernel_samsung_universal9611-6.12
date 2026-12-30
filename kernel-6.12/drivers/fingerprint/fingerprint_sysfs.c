@@ -74,6 +74,8 @@ void destroy_fingerprint_class(void)
 	}
 }
 
+#ifdef MODULE
+#else
 static int __init fingerprint_class_init(void)
 {
 	pr_info("%s\n", __func__);
@@ -103,3 +105,4 @@ module_exit(fingerprint_class_exit);
 
 MODULE_DESCRIPTION("fingerprint sysfs class");
 MODULE_LICENSE("GPL");
+#endif
