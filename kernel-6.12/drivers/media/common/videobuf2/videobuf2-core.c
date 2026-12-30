@@ -25,8 +25,6 @@
 #include <linux/sched.h>
 #include <linux/freezer.h>
 #include <linux/kthread.h>
-#include <linux/file.h>
-#include <linux/sync_file.h>
 
 #include <media/videobuf2-core.h>
 #include <media/v4l2-mc.h>
@@ -511,8 +509,6 @@ static int __vb2_queue_alloc(struct vb2_queue *q, enum vb2_memory memory,
 		vb->num_planes = num_planes;
 		vb->type = q->type;
 		vb->memory = memory;
-		vb->out_fence_fd = -1;
-		spin_lock_init(&vb->fence_cb_lock);
 		init_buffer_cache_hints(q, vb);
 		for (plane = 0; plane < num_planes; ++plane) {
 			vb->planes[plane].length = plane_sizes[plane];
@@ -569,28 +565,6 @@ static void __vb2_free_mem(struct vb2_queue *q, unsigned int start, unsigned int
 		vb = vb2_get_buffer(q, i);
 		if (!vb)
 			continue;
-
-		if (vb->in_fence) {
-			unsigned long flags;
-
-			spin_lock_irqsave(&vb->fence_cb_lock, flags);
-			del_timer(&vb->fence_timer);
-			if (vb->in_fence) {
-				dma_fence_remove_callback(vb->in_fence,
-							  &vb->fence_cb);
-				dma_fence_put(vb->in_fence);
-				vb->in_fence = NULL;
-			}
-			spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-			cancel_work_sync(&vb->qbuf_work);
-		}
-		if (vb->out_fence) {
-			dma_fence_set_error(vb->out_fence, -EFAULT);
-			dma_fence_signal(vb->out_fence);
-			dma_fence_put(vb->out_fence);
-			vb->out_fence = NULL;
-			vb->out_fence_fd = -1;
-		}
 
 		/* Free MMAP buffers or release USERPTR buffers */
 		if (q->memory == VB2_MEMORY_MMAP)
@@ -1254,14 +1228,6 @@ void vb2_buffer_done(struct vb2_buffer *vb, enum vb2_buffer_state state)
 	case VB2_BUF_STATE_QUEUED:
 		return;
 	default:
-		if (vb->out_fence) {
-			if (state == VB2_BUF_STATE_ERROR)
-				dma_fence_set_error(vb->out_fence, -EFAULT);
-			dma_fence_signal(vb->out_fence);
-			dma_fence_put(vb->out_fence);
-			vb->out_fence = NULL;
-			vb->out_fence_fd = -1;
-		}
 		/* Inform any processes that may be waiting for buffers */
 		wake_up(&q->done_wq);
 		break;
@@ -1862,80 +1828,6 @@ static int vb2_start_streaming(struct vb2_queue *q)
 	return ret;
 }
 
-static void __qbuf_work(struct work_struct *work)
-{
-	struct vb2_buffer *vb = container_of(work, struct vb2_buffer, qbuf_work);
-	struct vb2_queue *q = vb->vb2_queue;
-
-	if (q->start_streaming_called && vb->state == VB2_BUF_STATE_QUEUED)
-		__enqueue_in_driver(vb);
-}
-
-#define VB2_FENCE_TIMEOUT	1000
-static void vb2_fence_timeout_handler(struct timer_list *t)
-{
-	struct vb2_buffer *vb = from_timer(vb, t, fence_timer);
-	struct dma_fence *fence;
-	unsigned long flags;
-
-	pr_err("%s: fence callback is not called during %d ms\n",
-	       __func__, VB2_FENCE_TIMEOUT);
-	spin_lock_irqsave(&vb->fence_cb_lock, flags);
-	fence = vb->in_fence;
-	if (!fence) {
-		spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-		return;
-	}
-	dma_fence_remove_callback(fence, &vb->fence_cb);
-	dma_fence_put(fence);
-	vb->in_fence = NULL;
-	vb->state = VB2_BUF_STATE_ERROR;
-	spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-
-	schedule_work(&vb->qbuf_work);
-}
-
-static void vb2_qbuf_fence_cb(struct dma_fence *f, struct dma_fence_cb *cb)
-{
-	struct vb2_buffer *vb = container_of(cb, struct vb2_buffer, fence_cb);
-	unsigned long flags;
-
-	spin_lock_irqsave(&vb->fence_cb_lock, flags);
-	del_timer(&vb->fence_timer);
-	if (!vb->in_fence) {
-		spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-		return;
-	}
-	if (vb->in_fence->error)
-		vb->state = VB2_BUF_STATE_ERROR;
-
-	dma_fence_put(vb->in_fence);
-	vb->in_fence = NULL;
-	if (vb->state == VB2_BUF_STATE_ERROR) {
-		spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-		return;
-	}
-	spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-
-	schedule_work(&vb->qbuf_work);
-}
-
-static void __vb2_cleanup_qbuf_fences(struct vb2_buffer *vb)
-{
-	if (vb->sync_file) {
-		put_unused_fd(vb->out_fence_fd);
-		vb->out_fence_fd = -1;
-		dma_fence_put(vb->out_fence);
-		vb->out_fence = NULL;
-		fput(vb->sync_file->file);
-		vb->sync_file = NULL;
-	}
-	if (vb->in_fence) {
-		dma_fence_put(vb->in_fence);
-		vb->in_fence = NULL;
-	}
-}
-
 int vb2_core_qbuf(struct vb2_queue *q, struct vb2_buffer *vb, void *pb,
 		  struct media_request *req)
 {
@@ -1944,8 +1836,7 @@ int vb2_core_qbuf(struct vb2_queue *q, struct vb2_buffer *vb, void *pb,
 
 	if (q->error) {
 		dprintk(q, 1, "fatal error occurred on queue\n");
-		ret = -EIO;
-		goto err_fences;
+		return -EIO;
 	}
 
 	if (!req && vb->state != VB2_BUF_STATE_IN_REQUEST &&
@@ -2023,18 +1914,16 @@ int vb2_core_qbuf(struct vb2_queue *q, struct vb2_buffer *vb, void *pb,
 		if (!vb->prepared) {
 			ret = __buf_prepare(vb);
 			if (ret)
-				goto err_fences;
+				return ret;
 		}
 		break;
 	case VB2_BUF_STATE_PREPARING:
 		dprintk(q, 1, "buffer still being prepared\n");
-		ret = -EINVAL;
-		goto err_fences;
+		return -EINVAL;
 	default:
 		dprintk(q, 1, "invalid buffer state %s\n",
 			vb2_state_name(vb->state));
-		ret = -EINVAL;
-		goto err_fences;
+		return -EINVAL;
 	}
 
 	/*
@@ -2052,34 +1941,11 @@ int vb2_core_qbuf(struct vb2_queue *q, struct vb2_buffer *vb, void *pb,
 
 	trace_vb2_qbuf(q, vb);
 
-	if (vb->in_fence) {
-		unsigned long flags;
-
-		INIT_WORK(&vb->qbuf_work, __qbuf_work);
-		spin_lock_irqsave(&vb->fence_cb_lock, flags);
-		ret = dma_fence_add_callback(vb->in_fence, &vb->fence_cb,
-					     vb2_qbuf_fence_cb);
-		if (ret == -ENOENT) {
-			dma_fence_put(vb->in_fence);
-			vb->in_fence = NULL;
-			ret = 0;
-		} else if (ret) {
-			spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-			goto err_dequeue;
-		} else {
-			timer_setup(&vb->fence_timer,
-				    vb2_fence_timeout_handler, 0);
-			mod_timer(&vb->fence_timer,
-				  jiffies + msecs_to_jiffies(VB2_FENCE_TIMEOUT));
-		}
-		spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-	}
-
 	/*
 	 * If already streaming, give the buffer to driver for processing.
 	 * If not, the buffer will be given to driver on next streamon.
 	 */
-	if (q->start_streaming_called && !vb->in_fence)
+	if (q->start_streaming_called)
 		__enqueue_in_driver(vb);
 
 	/* Fill buffer information for the userspace */
@@ -2095,25 +1961,21 @@ int vb2_core_qbuf(struct vb2_queue *q, struct vb2_buffer *vb, void *pb,
 	if (q->streaming && !q->start_streaming_called &&
 	    q->queued_count >= q->min_queued_buffers) {
 		ret = vb2_start_streaming(q);
-		if (ret)
-			goto err_dequeue;
-	}
-
-	if (vb->sync_file) {
-		fd_install(vb->out_fence_fd, vb->sync_file->file);
-		vb->sync_file = NULL;
+		if (ret) {
+			/*
+			 * Since vb2_core_qbuf will return with an error,
+			 * we should return it to state DEQUEUED since
+			 * the error indicates that the buffer wasn't queued.
+			 */
+			list_del(&vb->queued_entry);
+			q->queued_count--;
+			vb->state = orig_state;
+			return ret;
+		}
 	}
 
 	dprintk(q, 2, "qbuf of buffer %d succeeded\n", vb->index);
 	return 0;
-
-err_dequeue:
-	list_del(&vb->queued_entry);
-	q->queued_count--;
-	vb->state = orig_state;
-err_fences:
-	__vb2_cleanup_qbuf_fences(vb);
-	return ret;
 }
 EXPORT_SYMBOL_GPL(vb2_core_qbuf);
 
@@ -2402,28 +2264,6 @@ static void __vb2_queue_cancel(struct vb2_queue *q)
 		vb = vb2_get_buffer(q, i);
 		if (!vb)
 			continue;
-
-		if (vb->in_fence) {
-			unsigned long flags;
-
-			spin_lock_irqsave(&vb->fence_cb_lock, flags);
-			del_timer(&vb->fence_timer);
-			if (vb->in_fence) {
-				dma_fence_remove_callback(vb->in_fence,
-							  &vb->fence_cb);
-				dma_fence_put(vb->in_fence);
-				vb->in_fence = NULL;
-			}
-			spin_unlock_irqrestore(&vb->fence_cb_lock, flags);
-			cancel_work_sync(&vb->qbuf_work);
-		}
-		if (vb->out_fence) {
-			dma_fence_set_error(vb->out_fence, -EFAULT);
-			dma_fence_signal(vb->out_fence);
-			dma_fence_put(vb->out_fence);
-			vb->out_fence = NULL;
-			vb->out_fence_fd = -1;
-		}
 
 		req = vb->req_obj.req;
 		/*
@@ -2809,7 +2649,6 @@ int vb2_core_queue_init(struct vb2_queue *q)
 	INIT_LIST_HEAD(&q->queued_list);
 	INIT_LIST_HEAD(&q->done_list);
 	spin_lock_init(&q->done_lock);
-	spin_lock_init(&q->out_fence_lock);
 	mutex_init(&q->mmap_lock);
 	init_waitqueue_head(&q->done_wq);
 
@@ -3462,64 +3301,6 @@ int vb2_thread_stop(struct vb2_queue *q)
 	return err;
 }
 EXPORT_SYMBOL_GPL(vb2_thread_stop);
-
-static inline const char *vb2_fence_get_driver_name(struct dma_fence *fence)
-{
-	return "vb2_fence";
-}
-
-static inline const char *vb2_fence_get_timeline_name(struct dma_fence *fence)
-{
-	return "vb2_fence_timeline";
-}
-
-static inline bool vb2_fence_enable_signaling(struct dma_fence *fence)
-{
-	return true;
-}
-
-static const struct dma_fence_ops vb2_fence_ops = {
-	.get_driver_name = vb2_fence_get_driver_name,
-	.get_timeline_name = vb2_fence_get_timeline_name,
-	.enable_signaling = vb2_fence_enable_signaling,
-	.wait = dma_fence_default_wait,
-};
-
-int vb2_setup_out_fence(struct vb2_queue *q, struct vb2_buffer *vb)
-{
-	int ret = -ENOMEM;
-
-	vb->out_fence_fd = get_unused_fd_flags(O_CLOEXEC);
-	if (vb->out_fence_fd < 0) {
-		ret = vb->out_fence_fd;
-		goto err_fd;
-	}
-
-	if (!q->out_fence_context)
-		q->out_fence_context = dma_fence_context_alloc(1);
-
-	vb->out_fence = kzalloc(sizeof(*vb->out_fence), GFP_KERNEL);
-	if (!vb->out_fence)
-		goto err_fence;
-
-	dma_fence_init(vb->out_fence, &vb2_fence_ops, &q->out_fence_lock,
-		       q->out_fence_context, 1);
-
-	vb->sync_file = sync_file_create(vb->out_fence);
-	if (!vb->sync_file)
-		goto err_file;
-
-	return 0;
-err_file:
-	dma_fence_put(vb->out_fence);
-err_fence:
-	put_unused_fd(vb->out_fence_fd);
-err_fd:
-	vb->out_fence_fd = -1;
-	vb->out_fence = NULL;
-	return ret;
-}
-EXPORT_SYMBOL_GPL(vb2_setup_out_fence);
 
 MODULE_DESCRIPTION("Media buffer core framework");
 MODULE_AUTHOR("Pawel Osciak <pawel@osciak.com>, Marek Szyprowski");

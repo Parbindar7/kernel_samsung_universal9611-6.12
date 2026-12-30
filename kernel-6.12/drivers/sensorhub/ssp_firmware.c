@@ -180,7 +180,7 @@ asm(
 ".balign 8\n"
 ".global _shub_os_fw_start\n"
 "_shub_os_fw_start:\n"
-".incbin \"/home/parbinder/parb/kernel/samsung/universal9611/kernel-6.12/firmware/sensorhub/shub_ramen_m31.fw\"\n"
+".incbin \"sensorhub/shub_ramen_m31.fw\"\n"
 ".global _shub_os_fw_end\n"
 "_shub_os_fw_end:\n"
 ".previous\n"

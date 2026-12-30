@@ -19,7 +19,7 @@
 		#address-cells = <2>;
 		#size-cells = <1>;
 		ranges;
-		bootargs = "console=tty0 printk.time=1 loglevel=4 printk.devkmsg=on log_buf_len=4M loop.max_part=7 androidboot.hardware=exynos9611 androidboot.verifiedbootstate=orange androidboot.super_partition=super androidboot.boot_devices=13520000.ufs androidboot.usbcontroller=13200000.dwc3 clk_ignore_unused reserve-fimc=0";
+		bootargs = "console=tty0 printk.time=1 loglevel=4 printk.devkmsg=on log_buf_len=4M loop.max_part=7 androidboot.hardware=exynos9611 androidboot.verifiedbootstate=orange androidboot.super_partition=super androidboot.boot_devices=13520000.ufs androidboot.usbcontroller=13200000.dwc3 clk_ignore_unused reserve-fimc=0 fw_devlink=permissive firmware_class.path=/vendor/firmware";
 
 		framebuffer@ca000000 {
 			compatible = "simple-framebuffer";
