@@ -3,7 +3,7 @@
 #
 
 config MCU_IPC
-     bool "MCU IPC Support"
+     tristate "MCU IPC Support"
      default n
 	 help
 	   This enables MCU_IPC driver to control the MCU_IPC Device.
@@ -19,7 +19,7 @@ config MCU_IPC_TEST
 	This enables MCU_IPC_TEST for checking mailbox at probe time.
 
 config SHM_IPC
-	bool "Shared Memory for IPC support"
+	tristate "Shared Memory for IPC support"
 	default n
 	help
 	This enables SHM_IPC driver to control the Shared memory

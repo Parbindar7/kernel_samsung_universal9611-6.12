@@ -9,6 +9,7 @@
 #include <linux/init.h>
 #include <linux/io.h>
 #include <linux/ktime.h>
+#include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -444,4 +445,7 @@ err_free:
 	iounmap(pmu_base);
 	return ret;
 }
-device_initcall(exynos9610_cpuidle_init);
+module_init(exynos9610_cpuidle_init);
+
+MODULE_DESCRIPTION("Exynos 9610/9611 local C2 CPU idle driver");
+MODULE_LICENSE("GPL");

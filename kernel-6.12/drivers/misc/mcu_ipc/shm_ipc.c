@@ -589,6 +589,54 @@ exit:
 	return verify;
 }
 
+static void shm_parse_reserved_mem(void)
+{
+#ifdef CONFIG_OF_RESERVED_MEM
+	struct device_node *np;
+	struct reserved_mem *rmem;
+
+	if (!pdata.p_addr) {
+		np = of_find_compatible_node(NULL, NULL, "exynos,modem_if");
+		if (np) {
+			rmem = of_reserved_mem_lookup(np);
+			if (rmem) {
+				pdata.p_addr = rmem->base;
+				pdata.t_size = rmem->size;
+			}
+			of_node_put(np);
+		}
+	}
+
+#ifdef CONFIG_CP_RAM_LOGGING
+	if (!pdata.p_cplog_addr) {
+		np = of_find_compatible_node(NULL, NULL, "exynos,cp_ram_logging");
+		if (np) {
+			rmem = of_reserved_mem_lookup(np);
+			if (rmem) {
+				pdata.p_cplog_addr = rmem->base;
+				pdata.cplog_size = rmem->size;
+			}
+			of_node_put(np);
+		}
+	}
+#endif
+
+#if !defined(CONFIG_SOC_EXYNOS7570)
+	if (!pdata.p_sysram_addr) {
+		np = of_find_compatible_node(NULL, NULL, "exynos,deliver_cp");
+		if (np) {
+			rmem = of_reserved_mem_lookup(np);
+			if (rmem) {
+				pdata.p_sysram_addr = rmem->base;
+				pdata.t_sysram_size = rmem->size;
+			}
+			of_node_put(np);
+		}
+	}
+#endif
+#endif
+}
+
 static int shm_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -604,7 +652,17 @@ static int shm_probe(struct platform_device *pdev)
 
 	dev_err(dev, "%s: shmem driver init\n", __func__);
 
+	shm_parse_reserved_mem();
+	if (!pdata.p_addr) {
+		dev_err(dev, "exynos,modem_if reserved memory not found\n");
+		return -ENODEV;
+	}
+
 	cp_mem_base = shm_request_region(pdata.p_addr, PAGE_SIZE);
+	if (!cp_mem_base) {
+		dev_err(dev, "failed to map cp_mem_base 0x%lx\n", pdata.p_addr);
+		return -ENOMEM;
+	}
 	dev_info(dev, "cp_mem_base: 0x%lx, 0x%pK\n", pdata.p_addr, cp_mem_base);
 
 	/* get 2nd TOC table : BOOT bin info */
