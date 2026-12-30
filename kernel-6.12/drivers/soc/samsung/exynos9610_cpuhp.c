@@ -32,8 +32,6 @@ struct exynos9610_cpuhp {
 	unsigned int cl1_off_mask;
 };
 
-extern void (*exynos9610_cpu_power_on_hook)(unsigned int cpu);
-
 static struct exynos9610_cpuhp *cpuhp_data;
 
 static void exynos9610_cpuhp_set_core(struct exynos9610_cpuhp *priv,
@@ -124,6 +122,7 @@ static void exynos9610_cpuhp_power_on(unsigned int cpu)
 
 static int exynos9610_cpuhp_startup(unsigned int cpu)
 {
+	exynos9610_cpuhp_power_on(cpu);
 	return 0;
 }
 
@@ -200,7 +199,6 @@ static int exynos9610_cpuhp_probe(struct platform_device *pdev)
 				     "failed to map CMU\n");
 
 	cpuhp_data = priv;
-	exynos9610_cpu_power_on_hook = exynos9610_cpuhp_power_on;
 	platform_set_drvdata(pdev, priv);
 
 	ret = cpuhp_setup_state_nocalls(CPUHP_BP_PREPARE_DYN,
@@ -222,7 +220,6 @@ static int exynos9610_cpuhp_probe(struct platform_device *pdev)
 
 static void exynos9610_cpuhp_remove(struct platform_device *pdev)
 {
-	exynos9610_cpu_power_on_hook = NULL;
 	cpuhp_data = NULL;
 }
 

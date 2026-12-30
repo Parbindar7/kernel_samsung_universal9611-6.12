@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 
+#include <linux/arm-smccc.h>
 #include <linux/bits.h>
 #include <linux/context_tracking.h>
 #include <linux/cpuidle.h>
@@ -20,8 +21,9 @@
 #include <linux/suspend.h>
 #include <asm/cpuidle.h>
 #include <asm/memory.h>
-#include <asm/suspend.h>
+#include <soc/samsung/exynos9610-suspend.h>
 
+#define EXYNOS9610_PSCI_FN_CPU_SUSPEND	0xc4000001U
 #define EXYNOS9610_PSCI_C2_PARAM	0x00010000U
 #define EXYNOS9610_PSCI_CPD_PARAM	0x01000000U
 
@@ -60,11 +62,13 @@ static unsigned int cl1_in_c2_mask;
 static bool cl1_cpd_active;
 static ktime_t cl1_next_wakeup[4];
 
+static struct exynos9610_suspend_state exynos9610_susp;
+
 static int exynos9610_cpd_finisher(unsigned long arg)
 {
-	phys_addr_t pa_cpu_resume = __pa_symbol_nodebug((unsigned long)cpu_resume);
-
-	return psci_ops.cpu_suspend((u32)arg, pa_cpu_resume);
+	return exynos9610_do_cpu_suspend(&exynos9610_susp,
+					 EXYNOS9610_PSCI_FN_CPU_SUSPEND,
+					 (u32)arg);
 }
 
 static bool exynos9610_pmu_cpu_off(unsigned int cpu, ktime_t next_wakeup)
@@ -175,6 +179,12 @@ static void exynos9610_pmu_cpu_on(unsigned int cpu)
 	raw_spin_unlock_irqrestore(&exynos9610_cpuidle_lock, flags);
 }
 
+static inline void exynos_wfi(void)
+{
+	dsb(sy);
+	wfi();
+}
+
 static __cpuidle int exynos9610_enter_c2(struct cpuidle_device *dev,
 					 struct cpuidle_driver *drv, int index)
 {
@@ -186,7 +196,7 @@ static __cpuidle int exynos9610_enter_c2(struct cpuidle_device *dev,
 	    (dev->cpu < 4 && !(READ_ONCE(c2_cl0_mask) & BIT(dev->cpu))) ||
 	    (dev->cpu >= 4 && !READ_ONCE(c2_cl1))) {
 		ct_cpuidle_enter();
-		cpu_do_idle();
+		exynos_wfi();
 		ct_cpuidle_exit();
 		return 0;
 	}
@@ -202,8 +212,7 @@ static __cpuidle int exynos9610_enter_c2(struct cpuidle_device *dev,
 	if (do_cpd) {
 		unsigned long flags;
 
-		ret = cpu_suspend(EXYNOS9610_PSCI_CPD_PARAM,
-				  exynos9610_cpd_finisher);
+		ret = exynos9610_cpd_finisher(EXYNOS9610_PSCI_CPD_PARAM);
 		raw_spin_lock_irqsave(&exynos9610_cpuidle_lock, flags);
 		if (ret)
 			cpd_fail++;
@@ -211,7 +220,7 @@ static __cpuidle int exynos9610_enter_c2(struct cpuidle_device *dev,
 			cpd_count++;
 		raw_spin_unlock_irqrestore(&exynos9610_cpuidle_lock, flags);
 	} else {
-		ret = psci_cpu_suspend_enter(EXYNOS9610_PSCI_C2_PARAM);
+		ret = exynos9610_cpd_finisher(EXYNOS9610_PSCI_C2_PARAM);
 	}
 	exynos9610_pmu_cpu_on(dev->cpu);
 
@@ -232,7 +241,7 @@ static __cpuidle int exynos9610_enter_c2_s2idle(struct cpuidle_device *dev,
 	    !READ_ONCE(c2_enabled) ||
 	    (dev->cpu < 4 && !(READ_ONCE(c2_cl0_mask) & BIT(dev->cpu))) ||
 	    (dev->cpu >= 4 && !READ_ONCE(c2_cl1))) {
-		cpu_do_idle();
+		exynos_wfi();
 		return 0;
 	}
 
@@ -241,7 +250,7 @@ static __cpuidle int exynos9610_enter_c2_s2idle(struct cpuidle_device *dev,
 
 	ret = cpu_pm_enter();
 	if (ret) {
-		cpu_do_idle();
+		exynos_wfi();
 		return 0;
 	}
 
@@ -249,8 +258,7 @@ static __cpuidle int exynos9610_enter_c2_s2idle(struct cpuidle_device *dev,
 	if (do_cpd) {
 		unsigned long flags;
 
-		ret = cpu_suspend(EXYNOS9610_PSCI_CPD_PARAM,
-				  exynos9610_cpd_finisher);
+		ret = exynos9610_cpd_finisher(EXYNOS9610_PSCI_CPD_PARAM);
 		raw_spin_lock_irqsave(&exynos9610_cpuidle_lock, flags);
 		if (ret)
 			cpd_fail++;
@@ -258,7 +266,7 @@ static __cpuidle int exynos9610_enter_c2_s2idle(struct cpuidle_device *dev,
 			cpd_count++;
 		raw_spin_unlock_irqrestore(&exynos9610_cpuidle_lock, flags);
 	} else {
-		ret = psci_cpu_suspend_enter(EXYNOS9610_PSCI_C2_PARAM);
+		ret = exynos9610_cpd_finisher(EXYNOS9610_PSCI_C2_PARAM);
 	}
 	exynos9610_pmu_cpu_on(dev->cpu);
 
@@ -316,7 +324,7 @@ static struct cpuidle_driver exynos9610_nonbootcl_driver = {
 static int exynos9610_enter_wfi(struct cpuidle_device *dev,
 				struct cpuidle_driver *drv, int index)
 {
-	cpu_do_idle();
+	exynos_wfi();
 	return 0;
 }
 
@@ -368,15 +376,16 @@ static int __init exynos9610_cpuidle_init(void)
 	if (!np)
 		return -ENODEV;
 
-	if (!psci_ops.cpu_suspend) {
-		of_node_put(np);
-		return -ENODEV;
-	}
+	ret = exynos9610_suspend_init(&exynos9610_susp);
+	if (ret)
+		return ret;
 
 	pmu_base = of_iomap(np, 0);
 	of_node_put(np);
-	if (!pmu_base)
+	if (!pmu_base) {
+		exynos9610_suspend_exit(&exynos9610_susp);
 		return -ENOMEM;
+	}
 
 	cl1_shortstop = ioremap(EXYNOS9610_CPUCL1_SHORTSTOP_PA, sizeof(u32));
 	if (!cl1_shortstop) {

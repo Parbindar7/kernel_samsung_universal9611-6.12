@@ -1825,6 +1825,63 @@ static struct {
 static DEFINE_PER_CPU(struct user_fpsimd_state[FIMC_IRQ_NEON_DEPTH], fimc_irq_fpsimd_state);
 static DEFINE_PER_CPU(int, fimc_irq_fpsimd_depth);
 
+static void fimc_fpsimd_save(struct user_fpsimd_state *st)
+{
+	u64 fpsr, fpcr;
+
+	asm volatile(
+		".arch_extension fp\n"
+		"stp q0,  q1,  [%0, #16 * 0]\n"
+		"stp q2,  q3,  [%0, #16 * 2]\n"
+		"stp q4,  q5,  [%0, #16 * 4]\n"
+		"stp q6,  q7,  [%0, #16 * 6]\n"
+		"stp q8,  q9,  [%0, #16 * 8]\n"
+		"stp q10, q11, [%0, #16 * 10]\n"
+		"stp q12, q13, [%0, #16 * 12]\n"
+		"stp q14, q15, [%0, #16 * 14]\n"
+		"stp q16, q17, [%0, #16 * 16]\n"
+		"stp q18, q19, [%0, #16 * 18]\n"
+		"stp q20, q21, [%0, #16 * 20]\n"
+		"stp q22, q23, [%0, #16 * 22]\n"
+		"stp q24, q25, [%0, #16 * 24]\n"
+		"stp q26, q27, [%0, #16 * 26]\n"
+		"stp q28, q29, [%0, #16 * 28]\n"
+		"stp q30, q31, [%0, #16 * 30]\n"
+		: : "r"(st->vregs) : "memory");
+	asm volatile(".arch_extension fp\n mrs %0, fpsr" : "=r"(fpsr));
+	asm volatile(".arch_extension fp\n mrs %0, fpcr" : "=r"(fpcr));
+	st->fpsr = (u32)fpsr;
+	st->fpcr = (u32)fpcr;
+}
+
+static void fimc_fpsimd_load(const struct user_fpsimd_state *st)
+{
+	u64 fpsr = st->fpsr;
+	u64 fpcr = st->fpcr;
+
+	asm volatile(
+		".arch_extension fp\n"
+		"ldp q0,  q1,  [%0, #16 * 0]\n"
+		"ldp q2,  q3,  [%0, #16 * 2]\n"
+		"ldp q4,  q5,  [%0, #16 * 4]\n"
+		"ldp q6,  q7,  [%0, #16 * 6]\n"
+		"ldp q8,  q9,  [%0, #16 * 8]\n"
+		"ldp q10, q11, [%0, #16 * 10]\n"
+		"ldp q12, q13, [%0, #16 * 12]\n"
+		"ldp q14, q15, [%0, #16 * 14]\n"
+		"ldp q16, q17, [%0, #16 * 16]\n"
+		"ldp q18, q19, [%0, #16 * 18]\n"
+		"ldp q20, q21, [%0, #16 * 20]\n"
+		"ldp q22, q23, [%0, #16 * 22]\n"
+		"ldp q24, q25, [%0, #16 * 24]\n"
+		"ldp q26, q27, [%0, #16 * 26]\n"
+		"ldp q28, q29, [%0, #16 * 28]\n"
+		"ldp q30, q31, [%0, #16 * 30]\n"
+		: : "r"(st->vregs) : "memory");
+	asm volatile(".arch_extension fp\n msr fpsr, %0" : : "r"(fpsr));
+	asm volatile(".arch_extension fp\n msr fpcr, %0" : : "r"(fpcr));
+}
+
 void fimc_is_fpsimd_get(void)
 {
 	unsigned long flags;
@@ -1837,7 +1894,7 @@ void fimc_is_fpsimd_get(void)
 		local_irq_save(flags);
 		d = __this_cpu_read(fimc_irq_fpsimd_depth);
 		if (likely(d < FIMC_IRQ_NEON_DEPTH)) {
-			fpsimd_save_state(&((*this_cpu_ptr(&fimc_irq_fpsimd_state))[d]));
+			fimc_fpsimd_save(&((*this_cpu_ptr(&fimc_irq_fpsimd_state))[d]));
 			__this_cpu_write(fimc_irq_fpsimd_depth, d + 1);
 		} else {
 			WARN_ON_ONCE(1);
@@ -1881,7 +1938,7 @@ void fimc_is_fpsimd_put(void)
 		if (likely(d > 0)) {
 			d--;
 			__this_cpu_write(fimc_irq_fpsimd_depth, d);
-			fpsimd_load_state(&((*this_cpu_ptr(&fimc_irq_fpsimd_state))[d]));
+			fimc_fpsimd_load(&((*this_cpu_ptr(&fimc_irq_fpsimd_state))[d]));
 			local_irq_restore(flags);
 			return;
 		}
@@ -1924,14 +1981,26 @@ extern int sensor_cis_gw1_init(void);
 extern int sensor_cis_gc5035_init(void);
 extern int sensor_flash_sm5713_init(void);
 extern int sensor_paf_pafstat_init(void);
+#ifdef CONFIG_SHADOW_CALL_STACK
+extern int fimc_vbar_scs_init(void);
+extern void fimc_vbar_scs_exit(void);
+#else
+static inline int fimc_vbar_scs_init(void) { return 0; }
+static inline void fimc_vbar_scs_exit(void) {}
+#endif
 
 static int __init fimc_is_module_init(void)
 {
 	int ret;
 
-	ret = platform_driver_register(&fimc_is_driver);
+	ret = fimc_vbar_scs_init();
 	if (ret)
 		return ret;
+	ret = platform_driver_register(&fimc_is_driver);
+	if (ret) {
+		fimc_vbar_scs_exit();
+		return ret;
+	}
 	spi_register_driver(&fimc_is_spi0_driver);
 	spi_register_driver(&fimc_is_spi1_driver);
 	i2c_add_driver(&actuator_dw9817_driver);
@@ -1957,6 +2026,7 @@ static void __exit fimc_is_module_exit(void)
 	spi_unregister_driver(&fimc_is_spi1_driver);
 	spi_unregister_driver(&fimc_is_spi0_driver);
 	platform_driver_unregister(&fimc_is_driver);
+	fimc_vbar_scs_exit();
 }
 module_init(fimc_is_module_init);
 module_exit(fimc_is_module_exit);

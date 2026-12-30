@@ -296,13 +296,12 @@ int frame_manager_close(struct fimc_is_framemgr *this)
 {
 	u32 i;
 	unsigned long flag;
+	struct fimc_is_frame *old_frames;
 
 	spin_lock_irqsave(&this->slock, flag);
 
-	if (this->frames) {
-		vfree_atomic(this->frames);
-		this->frames = NULL;
-	}
+	old_frames = this->frames;
+	this->frames = NULL;
 
 	this->num_frames = 0;
 
@@ -312,6 +311,9 @@ int frame_manager_close(struct fimc_is_framemgr *this)
 	}
 
 	spin_unlock_irqrestore(&this->slock, flag);
+
+	if (old_frames)
+		vfree(old_frames);
 
 	return 0;
 }

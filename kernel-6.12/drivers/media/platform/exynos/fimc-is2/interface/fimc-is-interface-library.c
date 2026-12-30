@@ -2301,6 +2301,40 @@ static int fimc_is_memory_page_range(pte_t *ptep, unsigned long addr,
 	return 0;
 }
 
+static int fimc_is_walk_kernel_ptes(unsigned long start, unsigned long size,
+				    struct fimc_is_memory_change_data *cdata)
+{
+	unsigned long end = start + size;
+	unsigned long addr;
+	pgd_t *pgd_base;
+
+	pgd_base = phys_to_virt(read_sysreg(ttbr1_el1) & GENMASK_ULL(47, 12));
+
+	for (addr = start; addr < end; addr += PAGE_SIZE) {
+		pgd_t *pgdp = pgd_base + pgd_index(addr);
+		p4d_t *p4dp;
+		pud_t *pudp;
+		pmd_t *pmdp;
+		pte_t *ptep;
+
+		if (pgd_none(*pgdp) || pgd_bad(*pgdp))
+			return -EINVAL;
+		p4dp = p4d_offset(pgdp, addr);
+		if (p4d_none(*p4dp) || p4d_bad(*p4dp))
+			return -EINVAL;
+		pudp = pud_offset(p4dp, addr);
+		if (pud_none(*pudp) || pud_bad(*pudp))
+			return -EINVAL;
+		pmdp = pmd_offset(pudp, addr);
+		if (pmd_none(*pmdp) || pmd_bad(*pmdp))
+			return -EINVAL;
+		ptep = pte_offset_kernel(pmdp, addr);
+		fimc_is_memory_page_range(ptep, addr, cdata);
+	}
+
+	return 0;
+}
+
 static int fimc_is_memory_attribute_change(ulong addr, int numpages,
 		pgprot_t set_mask, pgprot_t clear_mask)
 {
@@ -2319,8 +2353,7 @@ static int fimc_is_memory_attribute_change(ulong addr, int numpages,
 	data.set_mask = set_mask;
 	data.clear_mask = clear_mask;
 
-	ret = apply_to_page_range(&init_mm, start, size, fimc_is_memory_page_range,
-					&data);
+	ret = fimc_is_walk_kernel_ptes(start, size, &data);
 
 	flush_tlb_kernel_range(start, end);
 
