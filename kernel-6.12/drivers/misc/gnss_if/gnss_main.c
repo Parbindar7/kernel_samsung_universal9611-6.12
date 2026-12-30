@@ -395,6 +395,22 @@ static int gnss_probe(struct platform_device *pdev)
 		return PTR_ERR(pdata);
 	}
 
+#ifdef CONFIG_OF_RESERVED_MEM
+	if (!pdata->shmem_base) {
+		struct device_node *rmem_np = of_find_compatible_node(NULL, NULL, "exynos,gnss_if");
+		struct reserved_mem *rmem;
+
+		if (rmem_np) {
+			rmem = of_reserved_mem_lookup(rmem_np);
+			if (rmem) {
+				pdata->shmem_base = rmem->base;
+				pdata->shmem_size = rmem->size;
+			}
+			of_node_put(rmem_np);
+		}
+	}
+#endif
+
 	/* allocate iodev */
 	size = sizeof(struct gnss_io_t);
 	pdata->iodev = devm_kzalloc(dev, size, GFP_KERNEL);

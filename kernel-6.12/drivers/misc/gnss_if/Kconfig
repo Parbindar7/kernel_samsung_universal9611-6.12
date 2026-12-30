@@ -1,5 +1,5 @@
 config GNSS_SHMEM_IF
-	bool "Samsung Shared memory Interface for GNSS"
+	tristate "Samsung Shared memory Interface for GNSS"
 	depends on MCU_IPC
 	default n
 	help

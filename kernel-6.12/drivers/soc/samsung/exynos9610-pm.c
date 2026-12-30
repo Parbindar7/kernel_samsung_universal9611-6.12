@@ -393,7 +393,7 @@ static int __init exynos9610_pm_init(void)
 		pm_nr_maps, deep_registered);
 	return 0;
 }
-late_initcall(exynos9610_pm_init);
+module_init(exynos9610_pm_init);
 
 MODULE_DESCRIPTION("Exynos 9610/9611 SYS_SLEEP (deep) suspend driver");
 MODULE_LICENSE("GPL");

@@ -1214,6 +1214,7 @@ static int abox_cmpnt_probe(struct snd_soc_component *component)
 	snd_soc_component_update_bits(component, ABOX_SPUM_CTRL0,
 			ABOX_FUNC_CHAIN_RSRC_RECP_MASK,
 			ABOX_FUNC_CHAIN_RSRC_RECP_MASK);
+	schedule_work(&data->register_component_work);
 
 	return 0;
 }
@@ -4574,6 +4575,9 @@ static void abox_register_component_work_func(struct work_struct *work)
 
 	dev_dbg(dev, "%s\n", __func__);
 
+	if (!data->cmpnt)
+		return;
+
 	for (component = data->components; ((component - data->components) <
 			ARRAY_SIZE(data->components)); component++) {
 		struct ABOX_COMPONENT_DESCRIPTIOR *desc = component->desc;
@@ -4744,6 +4748,17 @@ static void abox_boot_done_work_func(struct work_struct *work)
 
 	__pm_relax(data->ws_boot);
 	dev_info(dev, "%s:release wake lock\n", __func__);
+#ifdef MODULE
+	{
+		static bool late_put_done;
+
+		if (!late_put_done) {
+			late_put_done = true;
+			if (!abox_test_quirk(data, ABOX_QUIRK_OFF_ON_SUSPEND))
+				pm_runtime_put(dev);
+		}
+	}
+#endif
 }
 
 static void abox_boot_done(struct device *dev, unsigned int version)
@@ -6576,6 +6591,7 @@ static struct platform_driver samsung_abox_driver = {
 	},
 };
 
+#ifndef MODULE
 static int __init samsung_abox_late_initcall(void)
 {
 	pr_info("%s\n", __func__);
@@ -6589,6 +6605,7 @@ static int __init samsung_abox_late_initcall(void)
 
 	return 0;
 }
+#endif
 
 #ifdef MODULE
 extern struct platform_driver samsung_abox_debug_driver;
@@ -6650,7 +6667,7 @@ static int __init samsung_abox_init(void)
 	samsung_abox_dump_late_initcall();
 	samsung_abox_log_late_initcall();
 	samsung_abox_vdma_initcall();
-	return samsung_abox_late_initcall();
+	return 0;
 }
 
 static void __exit samsung_abox_exit(void)
