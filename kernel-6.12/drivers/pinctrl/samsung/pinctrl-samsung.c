@@ -1286,7 +1286,16 @@ static int samsung_pinctrl_probe(struct platform_device *pdev)
 		}
 	}
 
+#ifdef MODULE
+	drvdata->pclk = devm_clk_get_optional(dev, "pclk");
+	if (!IS_ERR_OR_NULL(drvdata->pclk)) {
+		ret = clk_prepare(drvdata->pclk);
+		if (ret)
+			drvdata->pclk = ERR_PTR(ret);
+	}
+#else
 	drvdata->pclk = devm_clk_get_optional_prepared(dev, "pclk");
+#endif
 	if (IS_ERR(drvdata->pclk)) {
 		ret = PTR_ERR(drvdata->pclk);
 		goto err_put_banks;
@@ -1522,4 +1531,9 @@ static int __init samsung_pinctrl_drv_register(void)
 {
 	return platform_driver_register(&samsung_pinctrl_driver);
 }
+#ifdef MODULE
+module_init(samsung_pinctrl_drv_register);
+MODULE_LICENSE("GPL");
+#else
 postcore_initcall(samsung_pinctrl_drv_register);
+#endif

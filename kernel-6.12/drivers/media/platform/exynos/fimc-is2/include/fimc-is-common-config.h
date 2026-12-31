@@ -173,8 +173,19 @@ static inline int fimc_is_sys_access(const char *path, int mode)
 #include <linux/random.h>
 #include <asm/cacheflush.h>
 #ifndef __flush_dcache_area
+static inline void fimc_is_dcache_clean_inval_poc(unsigned long start, unsigned long end)
+{
+	u64 ctr_el0;
+	unsigned long line_size, addr;
+
+	asm volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
+	line_size = 4UL << ((ctr_el0 >> 16) & 0xf);
+	for (addr = round_down(start, line_size); addr < end; addr += line_size)
+		asm volatile("dc civac, %0" : : "r"(addr) : "memory");
+	dsb(sy);
+}
 #define __flush_dcache_area(addr, size) \
-	dcache_clean_inval_poc((unsigned long)(addr), (unsigned long)(addr) + (size))
+	fimc_is_dcache_clean_inval_poc((unsigned long)(addr), (unsigned long)(addr) + (size))
 #endif
 #ifndef IRQF_GIC_MULTI_TARGET
 #define IRQF_GIC_MULTI_TARGET		0

@@ -4,7 +4,6 @@
  */
 
 #include <linux/cpu.h>
-#include <linux/export.h>
 #include <linux/irqflags.h>
 
 #include <asm/barrier.h>
@@ -32,7 +31,6 @@ void __cpuidle cpu_do_idle(void)
 
 	arm_cpuidle_restore_irq_context(&context);
 }
-EXPORT_SYMBOL_GPL(cpu_do_idle);
 
 /*
  * This is our default idle handler.

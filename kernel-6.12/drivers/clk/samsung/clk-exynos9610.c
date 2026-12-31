@@ -2375,6 +2375,25 @@ static struct platform_driver exynos9610_cmu_driver __refdata = {
 
 static int __init exynos9610_cmu_init(void)
 {
+#ifdef MODULE
+	struct device_node *np;
+
+	np = of_find_compatible_node(NULL, NULL, "samsung,exynos9610-cmu-top");
+	if (np) {
+		exynos9610_cmu_top_init(np);
+		of_node_put(np);
+	}
+	np = of_find_compatible_node(NULL, NULL, "samsung,exynos9610-cmu-peri");
+	if (np) {
+		exynos9610_cmu_peri_init(np);
+		of_node_put(np);
+	}
+#endif
 	return platform_driver_register(&exynos9610_cmu_driver);
 }
+#ifdef MODULE
+module_init(exynos9610_cmu_init);
+MODULE_LICENSE("GPL");
+#else
 core_initcall(exynos9610_cmu_init);
+#endif

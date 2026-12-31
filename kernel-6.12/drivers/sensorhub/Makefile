@@ -4,6 +4,7 @@
 
 # Each configuration option enables a list of files.
 ccflags-y += -I$(src)
+CFLAGS_ssp_firmware.o += -Wa,-I$(srctree)/firmware
 
 sensors_ssp-y := ssp_platform.o ssp_data.o ssp_comm.o ssp_debug.o ssp_dev.o ssp_sysfs.o sensors_core.o \
 		 ssp_iio.o ssp_scontext.o ssp_sensor_dump.o ssp_dump.o ssp_injection.o ssp_firmware.o \

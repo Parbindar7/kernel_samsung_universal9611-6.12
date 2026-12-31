@@ -234,6 +234,9 @@ struct exynos_ufs {
 	ktime_t entry_hibern8_t;
 	const struct exynos_ufs_drv_data *drv_data;
 	struct exynos_pm_qos_request pm_qos_int;
+	struct work_struct qos_boost_work;
+	struct delayed_work qos_idle_work;
+	bool qos_boosted;
 	struct regmap *sysreg;
 	u32 iocc_offset;
 	u32 iocc_mask;

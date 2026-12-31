@@ -20,6 +20,7 @@
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/workqueue.h>
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-pltfrm.h"
@@ -29,6 +30,92 @@
 #include "ufs-exynos.h"
 
 #define DATA_UNIT_SIZE		4096
+
+static struct exynos_ufs *g_exynos_ufs;
+static unsigned int int_qos_khz = 533000;
+static unsigned int qos_idle_ms;
+
+static void exynos_ufs_qos_apply(struct exynos_ufs *ufs, unsigned int khz)
+{
+	if (!ufs || !exynos_pm_qos_request_active(&ufs->pm_qos_int))
+		return;
+	exynos_pm_qos_update_request(&ufs->pm_qos_int, khz);
+}
+
+static void exynos_ufs_qos_boost_work(struct work_struct *work)
+{
+	struct exynos_ufs *ufs = container_of(work, struct exynos_ufs,
+					      qos_boost_work);
+	unsigned int target = READ_ONCE(int_qos_khz);
+
+	if (target) {
+		exynos_ufs_qos_apply(ufs, target);
+		WRITE_ONCE(ufs->qos_boosted, true);
+	}
+}
+
+static void exynos_ufs_qos_idle_work(struct work_struct *work)
+{
+	struct exynos_ufs *ufs = container_of(to_delayed_work(work),
+					      struct exynos_ufs, qos_idle_work);
+
+	if (!READ_ONCE(qos_idle_ms))
+		return;
+	WRITE_ONCE(ufs->qos_boosted, false);
+	exynos_ufs_qos_apply(ufs, 0);
+}
+
+static int exynos_ufs_set_int_qos_khz(const char *val,
+				      const struct kernel_param *kp)
+{
+	unsigned int khz;
+	int ret = kstrtouint(val, 0, &khz);
+
+	if (ret)
+		return ret;
+	WRITE_ONCE(int_qos_khz, khz);
+	if (g_exynos_ufs) {
+		exynos_ufs_qos_apply(g_exynos_ufs, khz);
+		WRITE_ONCE(g_exynos_ufs->qos_boosted, khz != 0);
+	}
+	return 0;
+}
+
+static const struct kernel_param_ops int_qos_khz_ops = {
+	.set = exynos_ufs_set_int_qos_khz,
+	.get = param_get_uint,
+};
+module_param_cb(int_qos_khz, &int_qos_khz_ops, &int_qos_khz, 0644);
+MODULE_PARM_DESC(int_qos_khz, "Active UFS INT PM QoS floor in kHz (default 533000)");
+
+static int exynos_ufs_set_qos_idle_ms(const char *val,
+				      const struct kernel_param *kp)
+{
+	unsigned int ms;
+	int ret = kstrtouint(val, 0, &ms);
+
+	if (ret)
+		return ret;
+	WRITE_ONCE(qos_idle_ms, ms);
+	if (g_exynos_ufs) {
+		if (ms) {
+			mod_delayed_work(system_wq, &g_exynos_ufs->qos_idle_work,
+					 msecs_to_jiffies(ms));
+		} else {
+			cancel_delayed_work_sync(&g_exynos_ufs->qos_idle_work);
+			exynos_ufs_qos_apply(g_exynos_ufs, READ_ONCE(int_qos_khz));
+			WRITE_ONCE(g_exynos_ufs->qos_boosted, READ_ONCE(int_qos_khz) != 0);
+		}
+	}
+	return 0;
+}
+
+static const struct kernel_param_ops qos_idle_ms_ops = {
+	.set = exynos_ufs_set_qos_idle_ms,
+	.get = param_get_uint,
+};
+module_param_cb(qos_idle_ms, &qos_idle_ms_ops, &qos_idle_ms, 0644);
+MODULE_PARM_DESC(qos_idle_ms, "Idle delay in ms before dropping UFS INT QoS to 0 (default 0 = disabled)");
 
 /*
  * Exynos's Vendor specific registers for UFSHCI
@@ -1037,6 +1124,13 @@ static void exynos_ufs_specify_nexus_t_xfer_req(struct ufs_hba *hba,
 		hci_writel(ufs, type | (1 << tag), HCI_UTRL_NEXUS_TYPE);
 	else
 		hci_writel(ufs, type & ~(1 << tag), HCI_UTRL_NEXUS_TYPE);
+
+	if (READ_ONCE(qos_idle_ms) && exynos_pm_qos_request_active(&ufs->pm_qos_int)) {
+		if (!READ_ONCE(ufs->qos_boosted) && READ_ONCE(int_qos_khz))
+			schedule_work(&ufs->qos_boost_work);
+		mod_delayed_work(system_wq, &ufs->qos_idle_work,
+				 msecs_to_jiffies(READ_ONCE(qos_idle_ms)));
+	}
 }
 
 static void exynos_ufs_specify_nexus_t_tm_req(struct ufs_hba *hba,
@@ -1655,6 +1749,12 @@ static void exynos_ufs_exit(struct ufs_hba *hba)
 {
 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
 
+	if (exynos_pm_qos_request_active(&ufs->pm_qos_int)) {
+		cancel_work_sync(&ufs->qos_boost_work);
+		cancel_delayed_work_sync(&ufs->qos_idle_work);
+	}
+	if (g_exynos_ufs == ufs)
+		g_exynos_ufs = NULL;
 	phy_power_off(ufs->phy);
 	phy_exit(ufs->phy);
 }
@@ -1876,8 +1976,12 @@ static int exynos_ufs_suspend(struct ufs_hba *hba, enum ufs_pm_op pm_op,
 	if (!ufshcd_is_link_active(hba))
 		phy_power_off(ufs->phy);
 
-	if (exynos_pm_qos_request_active(&ufs->pm_qos_int))
+	if (exynos_pm_qos_request_active(&ufs->pm_qos_int)) {
+		cancel_work_sync(&ufs->qos_boost_work);
+		cancel_delayed_work_sync(&ufs->qos_idle_work);
+		WRITE_ONCE(ufs->qos_boosted, false);
 		exynos_pm_qos_update_request(&ufs->pm_qos_int, 0);
+	}
 
 	return 0;
 }
@@ -1895,8 +1999,15 @@ static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 	if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
 		exynos_ufs_disable_auto_ctrl_hcc(ufs);
 	exynos_ufs_fmp_resume(hba);
-	if (exynos_pm_qos_request_active(&ufs->pm_qos_int))
-		exynos_pm_qos_update_request(&ufs->pm_qos_int, 533000);
+	if (exynos_pm_qos_request_active(&ufs->pm_qos_int)) {
+		unsigned int target = READ_ONCE(int_qos_khz);
+
+		exynos_pm_qos_update_request(&ufs->pm_qos_int, target);
+		WRITE_ONCE(ufs->qos_boosted, target != 0);
+		if (READ_ONCE(qos_idle_ms))
+			mod_delayed_work(system_wq, &ufs->qos_idle_work,
+					 msecs_to_jiffies(READ_ONCE(qos_idle_ms)));
+	}
 	return 0;
 }
 
@@ -2266,8 +2377,12 @@ static int exynos9610_ufs_drv_init(struct exynos_ufs *ufs)
 	ufs->hba->rpm_lvl = UFS_PM_LVL_2;
 	ufs->hba->spm_lvl = UFS_PM_LVL_5;
 
+	INIT_WORK(&ufs->qos_boost_work, exynos_ufs_qos_boost_work);
+	INIT_DELAYED_WORK(&ufs->qos_idle_work, exynos_ufs_qos_idle_work);
 	exynos_pm_qos_add_request(&ufs->pm_qos_int, PM_QOS_DEVICE_THROUGHPUT,
-				  533000);
+				  READ_ONCE(int_qos_khz));
+	WRITE_ONCE(ufs->qos_boosted, READ_ONCE(int_qos_khz) != 0);
+	g_exynos_ufs = ufs;
 	return exynos_ufs_shareability(ufs);
 }
 

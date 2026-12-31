@@ -48,8 +48,16 @@ static struct exynos_pm_qos_request mif_qos;
 static bool little_qos_ready;
 static bool big_qos_ready;
 static s32 cur_little_khz;
+static s32 cur_big_khz;
 static s32 cur_mif_khz;
 static int cur_bts_g3d;
+static atomic_t cl_boost_active = ATOMIC_INIT(0);
+
+#define EXYNOS_CL_BOOST_BIG_KHZ		1508000
+#define EXYNOS_CL_BOOST_MIF_KHZ		1794000
+#define EXYNOS_CL_BOOST_HOLD_MS		150
+#define EXYNOS_EGL_BOOST_BIG_KHZ	1248000
+#define EXYNOS_EGL_BOOST_HOLD_MS	30
 
 static const struct {
 	unsigned long gpu_hz;
@@ -89,12 +97,71 @@ static void exynos_qos_init_one(unsigned int cpu, struct freq_qos_request *req,
 static void exynos_egl_boost_work_fn(struct work_struct *work)
 {
 	mutex_lock(&exynos_qos_lock);
-	if (big_qos_ready)
+	if (big_qos_ready && !atomic_read(&cl_boost_active) && cur_big_khz != 0) {
 		freq_qos_update_request(&big_qos, 0);
+		cur_big_khz = 0;
+	}
 	mutex_unlock(&exynos_qos_lock);
 }
 
 static DECLARE_DELAYED_WORK(exynos_egl_boost_work, exynos_egl_boost_work_fn);
+
+static void exynos_cl_boost_on_fn(struct work_struct *work)
+{
+	if (!atomic_read(&cl_boost_active))
+		return;
+
+	mutex_lock(&exynos_qos_lock);
+	if (!atomic_read(&cl_boost_active)) {
+		mutex_unlock(&exynos_qos_lock);
+		return;
+	}
+	exynos_qos_init_one(4, &big_qos, &big_qos_ready);
+	if (big_qos_ready && cur_big_khz < EXYNOS_CL_BOOST_BIG_KHZ) {
+		freq_qos_update_request(&big_qos, EXYNOS_CL_BOOST_BIG_KHZ);
+		cur_big_khz = EXYNOS_CL_BOOST_BIG_KHZ;
+	}
+	if (!exynos_pm_qos_request_active(&mif_qos))
+		exynos_pm_qos_add_request(&mif_qos, PM_QOS_BUS_THROUGHPUT, 0);
+	if (exynos_pm_qos_request_active(&mif_qos) &&
+	    cur_mif_khz < EXYNOS_CL_BOOST_MIF_KHZ) {
+		exynos_pm_qos_update_request(&mif_qos, EXYNOS_CL_BOOST_MIF_KHZ);
+		cur_mif_khz = EXYNOS_CL_BOOST_MIF_KHZ;
+	}
+	mutex_unlock(&exynos_qos_lock);
+}
+
+static void exynos_cl_boost_off_fn(struct work_struct *work)
+{
+	atomic_set(&cl_boost_active, 0);
+
+	mutex_lock(&exynos_qos_lock);
+	if (big_qos_ready && !atomic_read(&cl_boost_active) && cur_big_khz != 0) {
+		freq_qos_update_request(&big_qos, 0);
+		cur_big_khz = 0;
+	}
+	mutex_unlock(&exynos_qos_lock);
+}
+
+static DECLARE_WORK(exynos_cl_boost_on_work, exynos_cl_boost_on_fn);
+static DECLARE_DELAYED_WORK(exynos_cl_boost_off_work, exynos_cl_boost_off_fn);
+
+bool kbase_exynos_is_cl_boosted(void)
+{
+	return atomic_read(&cl_boost_active) != 0;
+}
+
+void kbase_exynos_cl_boost(int slot, bool active)
+{
+	if (slot != 2 || !active)
+		return;
+
+	if (!atomic_xchg(&cl_boost_active, 1))
+		queue_work(system_highpri_wq, &exynos_cl_boost_on_work);
+
+	mod_delayed_work(system_highpri_wq, &exynos_cl_boost_off_work,
+			 msecs_to_jiffies(EXYNOS_CL_BOOST_HOLD_MS));
+}
 
 void kbase_exynos_qos_update(unsigned long gpu_hz)
 {
@@ -109,6 +176,12 @@ void kbase_exynos_qos_update(unsigned long gpu_hz)
 			target_mif_khz = exynos9610_gpu_cpu_qos[i].mif_khz;
 			break;
 		}
+	}
+
+	if (atomic_read(&cl_boost_active)) {
+		if (target_mif_khz < EXYNOS_CL_BOOST_MIF_KHZ)
+			target_mif_khz = EXYNOS_CL_BOOST_MIF_KHZ;
+		target_bts = 1;
 	}
 
 	mutex_lock(&exynos_qos_lock);
@@ -132,11 +205,16 @@ void kbase_exynos_qos_update(unsigned long gpu_hz)
 
 void kbase_exynos_qos_reset(void)
 {
+	atomic_set(&cl_boost_active, 0);
+	cancel_work_sync(&exynos_cl_boost_on_work);
+	cancel_delayed_work_sync(&exynos_cl_boost_off_work);
 	cancel_delayed_work_sync(&exynos_egl_boost_work);
 
 	mutex_lock(&exynos_qos_lock);
-	if (big_qos_ready)
+	if (big_qos_ready && cur_big_khz != 0) {
 		freq_qos_update_request(&big_qos, 0);
+		cur_big_khz = 0;
+	}
 	if (little_qos_ready && cur_little_khz != 0) {
 		freq_qos_update_request(&little_qos, 0);
 		cur_little_khz = 0;
@@ -157,9 +235,13 @@ void kbase_exynos_qos_egl_boost(void)
 	mutex_lock(&exynos_qos_lock);
 	exynos_qos_init_one(4, &big_qos, &big_qos_ready);
 	if (big_qos_ready) {
-		freq_qos_update_request(&big_qos, 1248000);
-		mod_delayed_work(system_wq, &exynos_egl_boost_work,
-				 msecs_to_jiffies(30));
+		if (cur_big_khz < EXYNOS_EGL_BOOST_BIG_KHZ) {
+			freq_qos_update_request(&big_qos,
+						EXYNOS_EGL_BOOST_BIG_KHZ);
+			cur_big_khz = EXYNOS_EGL_BOOST_BIG_KHZ;
+		}
+		mod_delayed_work(system_highpri_wq, &exynos_egl_boost_work,
+				 msecs_to_jiffies(EXYNOS_EGL_BOOST_HOLD_MS));
 	}
 	mutex_unlock(&exynos_qos_lock);
 }

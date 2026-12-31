@@ -2,6 +2,7 @@
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/export.h>
+#include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/sec_class.h>
 
@@ -47,3 +48,6 @@ void sec_device_destroy(dev_t devt)
 		device_destroy(sec_class, devt);
 }
 EXPORT_SYMBOL_GPL(sec_device_destroy);
+
+MODULE_DESCRIPTION("Samsung /sys/class/sec helper");
+MODULE_LICENSE("GPL");

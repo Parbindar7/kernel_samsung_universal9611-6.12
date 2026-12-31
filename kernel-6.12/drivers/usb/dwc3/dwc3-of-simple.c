@@ -63,7 +63,7 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_resetc_put;
 
-	ret = clk_bulk_get_all(simple->dev, &simple->clks);
+	ret = devm_clk_bulk_get_all(simple->dev, &simple->clks);
 	if (ret < 0)
 		goto err_resetc_assert;
 
@@ -85,7 +85,6 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
 err_clk_disable:
 	clk_bulk_disable_unprepare(simple->num_clocks, simple->clks);
 err_clk_put_all:
-	clk_bulk_put_all(simple->num_clocks, simple->clks);
 
 err_resetc_assert:
 	reset_control_assert(simple->resets);
@@ -100,7 +99,6 @@ static void __dwc3_of_simple_teardown(struct dwc3_of_simple *simple)
 	of_platform_depopulate(simple->dev);
 
 	clk_bulk_disable_unprepare(simple->num_clocks, simple->clks);
-	clk_bulk_put_all(simple->num_clocks, simple->clks);
 	simple->num_clocks = 0;
 
 	reset_control_assert(simple->resets);

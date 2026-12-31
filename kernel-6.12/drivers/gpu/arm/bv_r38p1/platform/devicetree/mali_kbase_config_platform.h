@@ -44,6 +44,8 @@ extern struct kbase_platform_funcs_conf platform_funcs;
 void kbase_exynos_qos_update(unsigned long gpu_hz);
 void kbase_exynos_qos_reset(void);
 void kbase_exynos_qos_egl_boost(void);
+void kbase_exynos_cl_boost(int slot, bool active);
+bool kbase_exynos_is_cl_boosted(void);
 /**
  * AUTO_SUSPEND_DELAY - Autosuspend delay
  *

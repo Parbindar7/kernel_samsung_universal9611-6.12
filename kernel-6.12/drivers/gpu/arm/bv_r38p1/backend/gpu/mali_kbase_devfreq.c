@@ -150,6 +150,11 @@ kbase_devfreq_target(struct device *dev, unsigned long *target_freq, u32 flags)
 	 * Only update if there is a change of frequency
 	 */
 	if (kbdev->current_nominal_freq == nominal_freq) {
+		if (pm_runtime_get_if_in_use(kbdev->dev) > 0) {
+			if (READ_ONCE(kbdev->pm.backend.gpu_powered))
+				kbase_exynos_qos_update(nominal_freq);
+			pm_runtime_put_autosuspend(kbdev->dev);
+		}
 		*target_freq = nominal_freq;
 		return 0;
 	}
@@ -208,6 +213,8 @@ kbase_devfreq_target(struct device *dev, unsigned long *target_freq, u32 flags)
 			} else {
 				dev_err(dev, "Failed to increase voltage (%d) (target %lu)\n",
 					err, volts[i]);
+				if (nominal_freq > kbdev->current_nominal_freq)
+					kbase_exynos_qos_update(kbdev->current_nominal_freq);
 				pm_runtime_put_autosuspend(kbdev->dev);
 				return err;
 			}
@@ -1097,7 +1104,7 @@ int kbase_devfreq_init(struct kbase_device *kbdev)
 	dp = &kbdev->devfreq_profile;
 
 	dp->initial_freq = kbdev->current_freqs[0];
-	dp->polling_ms = 30;
+	dp->polling_ms = 10;
 	dp->timer = DEVFREQ_TIMER_DELAYED;
 	dp->target = kbase_devfreq_target;
 	dp->get_dev_status = kbase_devfreq_status;

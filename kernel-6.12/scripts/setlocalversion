@@ -70,7 +70,8 @@ scm_version()
 
 	cd "$srctree"
 
-	if test -n "$(git rev-parse --show-cdup 2>/dev/null)"; then
+	cdup=$(git rev-parse --show-cdup 2>/dev/null)
+	if test -n "$cdup" && ! test -e "${srctree}/build.config.constants"; then
 		return
 	fi
 
@@ -205,4 +206,17 @@ elif [ "${LOCALVERSION+set}" != "set" ]; then
 	scm_version="$(scm_version --short)"
 fi
 
-echo "${KERNELVERSION}${file_localversion}${config_localversion}${LOCALVERSION}${scm_version}"
+kmi_localversion=
+if [ -r "${srctree}/build.config.constants" ]; then
+	branch=$(sed -n 's/^BRANCH=\([^-]*\)-.*/\1/p' "${srctree}/build.config.constants")
+	kmi_gen=$(sed -n 's/^KMI_GENERATION=\([0-9][0-9]*\)$/\1/p' "${srctree}/build.config.constants")
+	if [ -n "${branch}" ] && [ -n "${kmi_gen}" ]; then
+		kmi_localversion="-${branch}-${kmi_gen}"
+	fi
+fi
+
+if [ -n "${kmi_localversion}" ] && [ "${config_localversion}" = "-4k" ]; then
+	echo "${KERNELVERSION}${file_localversion}${kmi_localversion}${LOCALVERSION}${scm_version}${config_localversion}"
+else
+	echo "${KERNELVERSION}${file_localversion}${config_localversion}${LOCALVERSION}${scm_version}"
+fi

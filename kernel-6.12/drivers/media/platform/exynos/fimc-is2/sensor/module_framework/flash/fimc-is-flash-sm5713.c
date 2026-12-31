@@ -27,11 +27,18 @@
 
 #if IS_ENABLED(CONFIG_LEDS_SM5713)
 #include <linux/mfd/sm5713.h>
+#include <linux/kprobes.h>
 static int32_t (*p_sm5713_fled_mode_ctrl)(u8 fled_index, int state);
 int32_t fimc_is_sm5713_fled_mode_ctrl(u8 fled_index, int state)
 {
-	if (!p_sm5713_fled_mode_ctrl)
-		p_sm5713_fled_mode_ctrl = symbol_get(sm5713_fled_mode_ctrl);
+	if (!p_sm5713_fled_mode_ctrl) {
+		struct kprobe kp = { .symbol_name = "sm5713_fled_mode_ctrl" };
+
+		if (!register_kprobe(&kp)) {
+			p_sm5713_fled_mode_ctrl = (void *)kp.addr;
+			unregister_kprobe(&kp);
+		}
+	}
 	if (!p_sm5713_fled_mode_ctrl)
 		return -ENODEV;
 	return p_sm5713_fled_mode_ctrl(fled_index, state);

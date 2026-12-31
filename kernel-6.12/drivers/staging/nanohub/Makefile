@@ -3,6 +3,7 @@
 #
 
 ccflags-y += -I$(src)
+CFLAGS_chub.o += -Wa,-I$(srctree)/firmware
 
 obj-$(CONFIG_NANOHUB) += nanohub.o
 nanohub-$(CONFIG_CHRE_SENSORHUB_HAL) := main.o comms.o

@@ -11,7 +11,10 @@
  */
 
 #include <linux/memblock.h>
+#include <linux/pgtable.h>
 #include <linux/slab.h>
+#include <asm/sysreg.h>
+#include <asm/tlbflush.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
 #include <linux/delay.h>
@@ -718,15 +721,9 @@ static int fimc_is_resourcemgr_deinit_secure_mem(struct fimc_is_resourcemgr *res
 }
 #endif
 
-#ifdef MODULE
-extern struct vm_struct fimc_is_lib_vm;
-extern struct vm_struct fimc_is_heap_vm;
-extern struct vm_struct fimc_is_heap_rta_vm;
-#else
 static struct vm_struct fimc_is_lib_vm;
 static struct vm_struct fimc_is_heap_vm;
 static struct vm_struct fimc_is_heap_rta_vm;
-#endif
 #ifdef CONFIG_UH_RKP
 static struct vm_struct fimc_lib_vm_for_rkp;
 #endif
@@ -877,6 +874,84 @@ __setup("reserve-fimc=", fimc_is_lib_mem_alloc);
 #endif
 #endif
 
+static int fimc_is_map_pages_range(unsigned long start, unsigned long end,
+				   pgprot_t prot, struct page **pages)
+{
+	phys_addr_t pgd_pa = read_sysreg(ttbr1_el1) & GENMASK_ULL(47, 12);
+	struct page *pgd_page = phys_to_page(pgd_pa);
+	pgd_t *pgd_base;
+	unsigned long addr;
+	int nr = 0, ret = 0;
+
+	pgd_base = vmap(&pgd_page, 1, VM_MAP, PAGE_KERNEL);
+	if (!pgd_base)
+		return -ENOMEM;
+
+	for (addr = start; addr < end; addr += PAGE_SIZE) {
+		pgd_t *pgdp = pgd_base + pgd_index(addr);
+		p4d_t *p4dp;
+		pud_t *pudp;
+		pmd_t *pmdp;
+		pte_t *ptep;
+
+		if (pgd_none(*pgdp)) {
+			void *p = (void *)get_zeroed_page(GFP_KERNEL);
+
+			if (!p) {
+				ret = -ENOMEM;
+				goto out;
+			}
+			dsb(ishst);
+			WRITE_ONCE(*pgdp, __pgd(virt_to_phys(p) | PGD_TYPE_TABLE));
+		}
+		p4dp = p4d_offset(pgdp, addr);
+		if (p4d_none(*p4dp)) {
+			void *p = (void *)get_zeroed_page(GFP_KERNEL);
+
+			if (!p) {
+				ret = -ENOMEM;
+				goto out;
+			}
+			dsb(ishst);
+			WRITE_ONCE(*p4dp, __p4d(virt_to_phys(p) | P4D_TYPE_TABLE));
+		}
+		pudp = pud_offset(p4dp, addr);
+		if (pud_none(*pudp)) {
+			void *p = (void *)get_zeroed_page(GFP_KERNEL);
+
+			if (!p) {
+				ret = -ENOMEM;
+				goto out;
+			}
+			dsb(ishst);
+			WRITE_ONCE(*pudp, __pud(virt_to_phys(p) | PUD_TYPE_TABLE));
+		}
+		pmdp = pmd_offset(pudp, addr);
+		if (pmd_none(*pmdp)) {
+			void *p = (void *)get_zeroed_page(GFP_KERNEL);
+
+			if (!p) {
+				ret = -ENOMEM;
+				goto out;
+			}
+			dsb(ishst);
+			WRITE_ONCE(*pmdp, __pmd(virt_to_phys(p) | PMD_TYPE_TABLE));
+		}
+		if (pmd_bad(*pmdp)) {
+			ret = -EINVAL;
+			goto out;
+		}
+		ptep = pte_offset_kernel(pmdp, addr);
+		WRITE_ONCE(*ptep, mk_pte(pages[nr++], prot));
+	}
+
+	dsb(ishst);
+	flush_tlb_kernel_range(start, end);
+out:
+	vunmap(pgd_base);
+	return ret;
+}
+
 static int fimc_is_lib_mem_map(void)
 {
 	int page_size, i;
@@ -890,25 +965,44 @@ static int fimc_is_lib_mem_map(void)
 	prot = PAGE_KERNEL;
 #endif
 
-	if (!fimc_is_lib_vm.phys_addr) {
-		probe_err("There is no reserve-fimc= at bootargs.");
-		return -ENOMEM;
+	if (!fimc_is_lib_vm.addr) {
+		fimc_is_lib_vm.addr = (void *)__LIB_START;
+		fimc_is_lib_vm.size = LIB_SIZE + PAGE_SIZE;
+		fimc_is_heap_vm.addr = (void *)HEAP_START;
+		fimc_is_heap_vm.size = HEAP_SIZE + PAGE_SIZE;
+		fimc_is_heap_rta_vm.addr = (void *)HEAP_RTA_START;
+		fimc_is_heap_rta_vm.size = HEAP_RTA_SIZE + PAGE_SIZE;
 	}
 
 	page_size = fimc_is_lib_vm.size / PAGE_SIZE;
-	pages = kzalloc(sizeof(struct page*) * page_size, GFP_KERNEL);
+	pages = kzalloc(sizeof(struct page *) * page_size, GFP_KERNEL);
 	if (!pages)
 		return -ENOMEM;
-	page = phys_to_page(fimc_is_lib_vm.phys_addr);
 
-	for (i = 0; i < page_size; i++)
-		pages[i] = page++;
+	if (fimc_is_lib_vm.phys_addr) {
+		page = phys_to_page(fimc_is_lib_vm.phys_addr);
+		for (i = 0; i < page_size; i++)
+			pages[i] = page++;
+	} else {
+		for (i = 0; i < page_size; i++) {
+			pages[i] = alloc_page(GFP_KERNEL | __GFP_ZERO);
+			if (!pages[i]) {
+				while (--i >= 0)
+					__free_page(pages[i]);
+				kfree(pages);
+				return -ENOMEM;
+			}
+		}
+	}
 
-	if (vmap_pages_range((unsigned long)fimc_is_lib_vm.addr,
+	if (fimc_is_map_pages_range((unsigned long)fimc_is_lib_vm.addr,
 			(unsigned long)fimc_is_lib_vm.addr + fimc_is_lib_vm.size - PAGE_SIZE,
-			prot, pages, PAGE_SHIFT)) {
+			prot, pages)) {
 		probe_err("failed to mapping between virt and phys for binary");
-		vunmap(fimc_is_lib_vm.addr);
+		if (!fimc_is_lib_vm.phys_addr) {
+			for (i = 0; i < page_size; i++)
+				__free_page(pages[i]);
+		}
 		kfree(pages);
 		return -ENOMEM;
 	}
@@ -958,9 +1052,9 @@ static int fimc_is_heap_mem_map(struct fimc_is_resourcemgr *resourcemgr,
 			*(tmp++) = page++;
 	}
 
-	if (vmap_pages_range((unsigned long)vm->addr,
+	if (fimc_is_map_pages_range((unsigned long)vm->addr,
 			(unsigned long)vm->addr + vm->size - PAGE_SIZE,
-			PAGE_KERNEL, pages, PAGE_SHIFT)) {
+			PAGE_KERNEL, pages)) {
 		probe_err("failed to mapping between virt and phys for binary");
 		vunmap(vm->addr);
 		vfree(pages);
@@ -1730,7 +1824,7 @@ int fimc_is_resource_get(struct fimc_is_resourcemgr *resourcemgr, u32 rsc_type)
 #if defined(CONFIG_SOC_EXYNOS8895) || defined(DISABLE_CORE_IDLE_STATE)
 			/* CPU idle on/off */
 			info("%s: call cpuidle_pause()\n", __func__);
-			cpuidle_pause();
+			cpuidle_pause_and_lock();
 #endif
 
 #ifdef CONFIG_EXYNOS_BTS
@@ -1934,7 +2028,7 @@ int fimc_is_resource_put(struct fimc_is_resourcemgr *resourcemgr, u32 rsc_type)
 #if defined(CONFIG_SOC_EXYNOS8895) || defined(DISABLE_CORE_IDLE_STATE)
 			/* CPU idle on/off */
 			info("%s: call cpuidle_resume()\n", __func__);
-			cpuidle_resume();
+			cpuidle_resume_and_unlock();
 #endif
 
 #ifdef CONFIG_EXYNOS_BTS

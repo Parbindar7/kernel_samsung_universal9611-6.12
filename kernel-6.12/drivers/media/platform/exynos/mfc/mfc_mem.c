@@ -117,8 +117,18 @@ int mfc_mem_ion_alloc(struct mfc_dev *dev,
 		for (i = 0; i < nr_pages; i++)
 			pages[i] = page + i;
 
-		dcache_clean_inval_poc((unsigned long)page_address(page),
-				(unsigned long)page_address(page) + aligned_size);
+		{
+			u64 ctr_el0;
+			unsigned long line_size, addr;
+			unsigned long start = (unsigned long)page_address(page);
+			unsigned long end = start + aligned_size;
+
+			asm volatile("mrs %0, ctr_el0" : "=r"(ctr_el0));
+			line_size = 4UL << ((ctr_el0 >> 16) & 0xf);
+			for (addr = round_down(start, line_size); addr < end; addr += line_size)
+				asm volatile("dc civac, %0" : : "r"(addr) : "memory");
+			dsb(sy);
+		}
 
 		special_buf->vaddr = vmap(pages, nr_pages, VM_MAP,
 				pgprot_writecombine(PAGE_KERNEL));

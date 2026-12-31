@@ -695,8 +695,8 @@ static int mss100_panel_disabling(struct drm_panel_follower *follower)
 }
 
 static const struct drm_panel_follower_funcs mss100_panel_follower_funcs = {
-	.panel_enabled = mss100_panel_enabled,
-	.panel_disabling = mss100_panel_disabling,
+	.panel_prepared = mss100_panel_enabled,
+	.panel_unpreparing = mss100_panel_disabling,
 };
 
 static int mss100_probe(struct i2c_client *client)
@@ -793,7 +793,7 @@ static int mss100_probe(struct i2c_client *client)
 
 	if (drm_is_panel_follower(dev)) {
 		ts->panel_follower.funcs = &mss100_panel_follower_funcs;
-		ret = devm_drm_panel_add_follower(dev, &ts->panel_follower);
+		ret = drm_panel_add_follower(dev, &ts->panel_follower);
 		if (ret && ret != -ENODEV)
 			return dev_err_probe(dev, ret,
 					     "failed to add panel follower\n");

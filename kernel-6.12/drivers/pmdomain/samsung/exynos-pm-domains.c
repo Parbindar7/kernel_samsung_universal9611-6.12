@@ -308,4 +308,9 @@ static __init int exynos4_pm_init_power_domain(void)
 {
 	return platform_driver_register(&exynos_pd_driver);
 }
+#ifdef MODULE
+module_init(exynos4_pm_init_power_domain);
+MODULE_LICENSE("GPL");
+#else
 core_initcall(exynos4_pm_init_power_domain);
+#endif

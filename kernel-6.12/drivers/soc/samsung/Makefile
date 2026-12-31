@@ -17,4 +17,4 @@ obj-$(CONFIG_EXYNOS9610_CPUHP)		+= exynos9610_cpuhp.o
 obj-$(CONFIG_EXYNOS9610_G3D_PD)		+= exynos9610-g3d-pd.o
 obj-$(CONFIG_EXYNOS9610_PM)		+= exynos9610-pm.o
 obj-$(CONFIG_EXYNOS_PM_QOS)		+= exynos_pm_qos.o
-obj-y					+= sec_class.o
+obj-m					+= sec_class.o

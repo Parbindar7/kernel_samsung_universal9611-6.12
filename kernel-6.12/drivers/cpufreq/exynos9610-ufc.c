@@ -338,18 +338,26 @@ static struct kobj_attribute cpufreq_max_limit =
 __ATTR(cpufreq_max_limit, 0644,
        show_cpufreq_max_limit, store_cpufreq_max_limit);
 
+static struct kobject *ufc_kobj;
+
 static void __init init_sysfs(void)
 {
-	if (sysfs_create_file(power_kobj, &cpufreq_table.attr))
+	ufc_kobj = kobject_create_and_add("exynos_ufc", kernel_kobj);
+	if (!ufc_kobj) {
+		pr_err("failed to create exynos_ufc kobj\n");
+		return;
+	}
+
+	if (sysfs_create_file(ufc_kobj, &cpufreq_table.attr))
 		pr_err("failed to create cpufreq_table node\n");
 
-	if (sysfs_create_file(power_kobj, &cpufreq_min_limit.attr))
+	if (sysfs_create_file(ufc_kobj, &cpufreq_min_limit.attr))
 		pr_err("failed to create cpufreq_min_limit node\n");
 
-	if (sysfs_create_file(power_kobj, &cpufreq_min_limit_wo_boost.attr))
+	if (sysfs_create_file(ufc_kobj, &cpufreq_min_limit_wo_boost.attr))
 		pr_err("failed to create cpufreq_min_limit_wo_boost node\n");
 
-	if (sysfs_create_file(power_kobj, &cpufreq_max_limit.attr))
+	if (sysfs_create_file(ufc_kobj, &cpufreq_max_limit.attr))
 		pr_err("failed to create cpufreq_max_limit node\n");
 }
 

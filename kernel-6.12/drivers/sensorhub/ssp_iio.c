@@ -69,7 +69,20 @@ static const struct iio_buffer_setup_ops ssp_iio_ring_setup_ops = {
 	.predisable = &ssp_predisable,
 };
 
-static int ssp_iio_configure_ring(struct iio_dev *indio_dev)
+static struct iio_buffer_access_funcs ssp_kfifo_access_funcs;
+static int (*orig_kfifo_set_bpd)(struct iio_buffer *r, size_t bpd);
+
+static int ssp_set_bytes_per_datum_kfifo(struct iio_buffer *r, size_t bpd)
+{
+	/*
+	 * ACK 6.12.74 replaced roundup() with ALIGN() in iio_compute_scan_bytes(),
+	 * which corrupts non-power-of-2 scan sizes (e.g. 14 -> 18, 9 -> 17).
+	 * Preserve the exact datum size configured in ssp_iio_configure_ring().
+	 */
+	return 0;
+}
+
+static int ssp_iio_configure_ring(struct iio_dev *indio_dev, size_t datum_size)
 {
 	struct iio_buffer *ring;
 
@@ -78,8 +91,17 @@ static int ssp_iio_configure_ring(struct iio_dev *indio_dev)
 		return -ENOMEM;
 	}
 
-	ring->scan_timestamp = true;
-	ring->bytes_per_datum = 8;
+	ring->scan_timestamp = false;
+	if (!orig_kfifo_set_bpd) {
+		ssp_kfifo_access_funcs = *ring->access;
+		orig_kfifo_set_bpd = ring->access->set_bytes_per_datum;
+		ssp_kfifo_access_funcs.set_bytes_per_datum = ssp_set_bytes_per_datum_kfifo;
+	}
+	if (orig_kfifo_set_bpd)
+		orig_kfifo_set_bpd(ring, datum_size);
+	else
+		ring->bytes_per_datum = datum_size;
+	ring->access = &ssp_kfifo_access_funcs;
 	iio_device_attach_buffer(indio_dev, ring);
 	indio_dev->setup_ops = &ssp_iio_ring_setup_ops;
 	indio_dev->modes |= INDIO_BUFFER_SOFTWARE;
@@ -395,7 +417,7 @@ void report_sensorhub_data(struct ssp_data *data, char* buf)
 static void *init_indio_device(struct device *dev, struct ssp_data *data,
                                const struct iio_info *info,
                                const struct iio_chan_spec *channels,
-                               const char *device_name)
+                               const char *device_name, size_t datum_size)
 {
 	struct iio_dev *indio_dev;
 	int ret = 0;
@@ -412,7 +434,7 @@ static void *init_indio_device(struct device *dev, struct ssp_data *data,
 	indio_dev->num_channels = 1;
 	indio_dev->modes = INDIO_DIRECT_MODE;
 
-	ret = ssp_iio_configure_ring(indio_dev);
+	ret = ssp_iio_configure_ring(indio_dev, datum_size);
 	if (ret) {
 		goto err_config_ring;
 	}
@@ -421,6 +443,9 @@ static void *init_indio_device(struct device *dev, struct ssp_data *data,
 	if (ret) {
 		goto err_register_device;
 	}
+
+	if (indio_dev->buffer && indio_dev->buffer->scan_mask)
+		set_bit(0, indio_dev->buffer->scan_mask);
 
 	return indio_dev;
 
@@ -460,9 +485,9 @@ int initialize_indio_dev(struct device *dev, struct ssp_data *data)
 
 		realbits_size /= repeat_size;
 
-		data->indio_channels[type].type = IIO_TIMESTAMP;
+		data->indio_channels[type].type = IIO_COUNT;
 		data->indio_channels[type].channel = IIO_CHANNEL;
-		data->indio_channels[type].scan_index = IIO_SCAN_INDEX;
+		data->indio_channels[type].scan_index = 0;
 		data->indio_channels[type].scan_type.sign = IIO_SIGN;
 		data->indio_channels[type].scan_type.realbits = realbits_size;
 		data->indio_channels[type].scan_type.storagebits = realbits_size;
@@ -472,7 +497,8 @@ int initialize_indio_dev(struct device *dev, struct ssp_data *data)
 		data->indio_devs[type]
 		        = (struct iio_dev *)init_indio_device(dev, data,
 		                                              &indio_info, &data->indio_channels[type],
-		                                              data->info[type].name);
+		                                              data->info[type].name,
+		                                              data->info[type].report_data_len + timestamp_len);
 
 		if (!data->indio_devs[type]) {
 			ssp_err("fail to init %s iio dev", data->info[type].name);

@@ -26,7 +26,6 @@
 
 /* #define FORCE_CAL_LOAD */
 
-extern struct kset *devices_kset;
 extern struct device *fimc_is_dev;
 
 struct class *camera_class = NULL;
@@ -163,10 +162,10 @@ int svc_cheating_prevent_device_file_create(struct kobject **obj)
 	struct kobject *Camera;
 
 	/* To find svc kobject */
-	svc_sd = sysfs_get_dirent(devices_kset->kobj.sd, "svc");
+	svc_sd = sysfs_get_dirent(kernel_kobj->sd, "svc");
 	if (IS_ERR_OR_NULL(svc_sd)) {
 		/* try to create svc kobject */
-		data = kobject_create_and_add("svc", &devices_kset->kobj);
+		data = kobject_create_and_add("svc", kernel_kobj);
 		if (IS_ERR_OR_NULL(data))
 			pr_info("Failed to create sys/devices/svc already exist svc : 0x%pK\n", data);
 		else

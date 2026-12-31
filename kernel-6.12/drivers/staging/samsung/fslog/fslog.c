@@ -600,6 +600,7 @@ int fslog_##_name(const char *fmt, ...)\
 
 #ifdef CONFIG_PROC_STLOG
 DEFINE_FSLOG_FUNC(stlog);
+EXPORT_SYMBOL(fslog_stlog);
 #endif
 
 #ifdef CONFIG_PROC_DLOG

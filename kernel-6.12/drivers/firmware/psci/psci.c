@@ -50,7 +50,6 @@
  */
 static int resident_cpu = -1;
 struct psci_operations psci_ops;
-EXPORT_SYMBOL_GPL(psci_ops);
 static enum arm_smccc_conduit psci_conduit = SMCCC_CONDUIT_NONE;
 
 bool psci_tos_resident_on(int cpu)
@@ -506,7 +505,6 @@ int psci_cpu_suspend_enter(u32 state)
 
 	return ret;
 }
-EXPORT_SYMBOL_GPL(psci_cpu_suspend_enter);
 #endif
 
 static int psci_system_suspend(unsigned long unused)

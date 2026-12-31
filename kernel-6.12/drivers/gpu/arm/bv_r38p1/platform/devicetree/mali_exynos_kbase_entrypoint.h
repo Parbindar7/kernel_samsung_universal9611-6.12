@@ -25,8 +25,12 @@ static inline void mali_exynos_update_jobslot_util(int slot, bool active,
 {
 }
 
+void kbase_exynos_cl_boost(int slot, bool active);
+
 static inline void mali_exynos_set_jobslot_status(int slot, bool active)
 {
+	if (slot == 2 && active)
+		kbase_exynos_cl_boost(slot, active);
 }
 
 static inline void mali_exynos_coherency_set_coherency_feature(void)

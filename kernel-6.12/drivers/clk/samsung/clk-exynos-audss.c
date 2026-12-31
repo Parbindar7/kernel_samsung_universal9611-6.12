@@ -105,7 +105,7 @@ static void exynos_audss_clk_teardown(void)
 
 	for (i = EXYNOS_MOUT_AUDSS; i < EXYNOS_DOUT_SRP; i++) {
 		if (!IS_ERR(clk_data->hws[i]))
-			clk_hw_unregister_mux(clk_data->hws[i]);
+			clk_hw_unregister(clk_data->hws[i]);
 	}
 
 	for (; i < EXYNOS_SRP_CLK; i++) {

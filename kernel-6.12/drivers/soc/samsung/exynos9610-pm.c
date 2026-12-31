@@ -9,6 +9,7 @@
  * to register suspend_set_ops() and expose [deep] in /sys/power/mem_sleep.
  */
 
+#include <linux/arm-smccc.h>
 #include <linux/cpu_pm.h>
 #include <linux/delay.h>
 #include <linux/init.h>
@@ -19,7 +20,8 @@
 #include <linux/suspend.h>
 #include <linux/syscore_ops.h>
 
-#include <asm/suspend.h>
+#define EXYNOS9610_SUSPEND_OWNER 1
+#include <soc/samsung/exynos9610-suspend.h>
 
 #include "exynos9610-pm-seq.h"
 
@@ -31,6 +33,7 @@
 #define EXYNOS9610_PMU_WAKEUP_MASK2	0x0614U
 #define EXYNOS9610_PMU_WAKEUP_MASK3	0x0618U
 #define EXYNOS9610_PMU_WAKEUP_MASK4	0x061cU
+#define EXYNOS9610_PSCI_FN_CPU_SUSPEND	0xc4000001U
 #define EXYNOS9610_PSCI_SYS_SICD	0x00000001U
 #define EXYNOS9610_PSCI_SYS_SLEEP	0x03000000U
 #define EXYNOS9610_MAP_SIZE		0x10000U
@@ -275,12 +278,7 @@ static struct syscore_ops exynos9610_pm_syscore_ops = {
 	.resume  = exynos9610_pm_syscore_resume,
 };
 
-static int exynos9610_pm_finisher(unsigned long arg)
-{
-	phys_addr_t pa_cpu_resume = __pa_symbol_nodebug((unsigned long)cpu_resume);
-
-	return psci_ops.cpu_suspend((u32)arg, pa_cpu_resume);
-}
+static struct exynos9610_suspend_state exynos9610_pm_susp;
 
 static int exynos9610_pm_enter(suspend_state_t state)
 {
@@ -289,14 +287,13 @@ static int exynos9610_pm_enter(suspend_state_t state)
 	if (state != PM_SUSPEND_MEM)
 		return -EINVAL;
 
-	if (!psci_ops.cpu_suspend)
-		return -EOPNOTSUPP;
-
 	ret = cpu_pm_enter();
 	if (ret)
 		return ret;
 
-	ret = cpu_suspend(EXYNOS9610_PSCI_SYS_SLEEP, exynos9610_pm_finisher);
+	ret = exynos9610_do_cpu_suspend(&exynos9610_pm_susp,
+					EXYNOS9610_PSCI_FN_CPU_SUSPEND,
+					EXYNOS9610_PSCI_SYS_SLEEP);
 
 	cpu_pm_exit();
 
@@ -320,7 +317,7 @@ static int exynos9610_pm_set_enable_deep(const char *val,
 		return ret;
 
 	if (want && !deep_registered) {
-		if (!pmu_base || !psci_ops.cpu_suspend)
+		if (!pmu_base)
 			return -ENODEV;
 		register_syscore_ops(&exynos9610_pm_syscore_ops);
 		suspend_set_ops(&exynos9610_pm_ops);
@@ -379,11 +376,17 @@ static int __init exynos9610_pm_init(void)
 	if (ret)
 		return ret;
 
-	pmu_base = exynos9610_pm_get_va(EXYNOS9610_PMU_BASE);
-	if (!pmu_base)
-		return -ENODEV;
+	ret = exynos9610_suspend_init(&exynos9610_pm_susp);
+	if (ret)
+		return ret;
 
-	if (enable_deep && psci_ops.cpu_suspend) {
+	pmu_base = exynos9610_pm_get_va(EXYNOS9610_PMU_BASE);
+	if (!pmu_base) {
+		exynos9610_suspend_exit(&exynos9610_pm_susp);
+		return -ENODEV;
+	}
+
+	if (enable_deep) {
 		register_syscore_ops(&exynos9610_pm_syscore_ops);
 		suspend_set_ops(&exynos9610_pm_ops);
 		deep_registered = true;

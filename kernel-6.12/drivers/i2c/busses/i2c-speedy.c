@@ -316,7 +316,7 @@ static int speedy_probe(struct platform_device *pdev)
 	strscpy(speedy->adap.name, "Exynos SPEEDY", sizeof(speedy->adap.name));
 	i2c_set_adapdata(&speedy->adap, speedy);
 	platform_set_drvdata(pdev, speedy);
-	ret = devm_i2c_add_adapter(&pdev->dev, &speedy->adap);
+	ret = i2c_add_adapter(&speedy->adap);
 	if (ret)
 		goto disable_clk;
 	return 0;
@@ -330,6 +330,7 @@ static void speedy_remove(struct platform_device *pdev)
 {
 	struct speedy *speedy = platform_get_drvdata(pdev);
 
+	i2c_del_adapter(&speedy->adap);
 	speedy_batcher_reset(speedy);
 	clk_disable_unprepare(speedy->clk);
 }
