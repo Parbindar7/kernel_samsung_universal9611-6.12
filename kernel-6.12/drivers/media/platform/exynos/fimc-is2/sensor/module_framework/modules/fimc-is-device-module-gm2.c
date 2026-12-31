@@ -129,10 +129,6 @@ static struct fimc_is_sensor_cfg config_gm2[] = {
 
 static const struct v4l2_subdev_core_ops core_ops = {
 	.init = sensor_module_init,
-	.g_ctrl = sensor_module_g_ctrl,
-	.s_ctrl = sensor_module_s_ctrl,
-	.g_ext_ctrls = sensor_module_g_ext_ctrls,
-	.s_ext_ctrls = sensor_module_s_ext_ctrls,
 	.ioctl = sensor_module_ioctl,
 	.log_status = sensor_module_log_status,
 };
@@ -140,7 +136,6 @@ static const struct v4l2_subdev_core_ops core_ops = {
 static const struct v4l2_subdev_video_ops video_ops = {
 	.s_routing = sensor_module_s_routing,
 	.s_stream = sensor_module_s_stream,
-	.s_parm = sensor_module_s_param
 };
 
 static const struct v4l2_subdev_pad_ops pad_ops = {
@@ -240,7 +235,7 @@ static int sensor_gm2_power_setpin(struct device *dev,
 	return 0;
 }
 
-static int __init sensor_module_gm2_probe(struct platform_device *pdev)
+static int sensor_module_gm2_probe(struct platform_device *pdev)
 {
 	int ret = 0;
 	bool use_pdaf = false;
@@ -254,7 +249,8 @@ static int __init sensor_module_gm2_probe(struct platform_device *pdev)
 	struct pinctrl_state *s;
 	int ch, t;
 
-	FIMC_BUG(!fimc_is_dev);
+	if (!fimc_is_dev)
+		return -EPROBE_DEFER;
 
 	core = (struct fimc_is_core *)dev_get_drvdata(fimc_is_dev);
 	if (!core) {
@@ -450,20 +446,26 @@ static struct platform_driver sensor_module_gm2_driver = {
 		.name   = "FIMC-IS-SENSOR-MODULE-GM2",
 		.owner  = THIS_MODULE,
 		.of_match_table = exynos_fimc_is_sensor_module_gm2_match,
-	}
+	},
+	.probe  = sensor_module_gm2_probe,
 };
 
+#ifdef MODULE
+int __init fimc_is_sensor_module_gm2_init(void)
+#else
 static int __init fimc_is_sensor_module_gm2_init(void)
+#endif
 {
 	int ret;
 
-	ret = platform_driver_probe(&sensor_module_gm2_driver,
-				sensor_module_gm2_probe);
+	ret = platform_driver_register(&sensor_module_gm2_driver);
 	if (ret)
 		err("failed to probe %s driver: %d\n",
 			sensor_module_gm2_driver.driver.name, ret);
 
 	return ret;
 }
+#ifndef MODULE
 late_initcall(fimc_is_sensor_module_gm2_init);
+#endif
 

@@ -1967,17 +1967,34 @@ void fimc_is_fpsimd_put(void)
 #ifdef MODULE
 extern struct spi_driver fimc_is_spi0_driver;
 extern struct spi_driver fimc_is_spi1_driver;
+#ifdef CONFIG_CAMERA_ACT_DW9817_OBJ
 extern struct i2c_driver actuator_dw9817_driver;
+#endif
+#ifdef CONFIG_CAMERA_ACT_DW9808_OBJ
+extern struct i2c_driver actuator_dw9808_driver;
+#endif
 extern int sensor_eeprom_load(void);
 extern void sensor_eeprom_unload(void);
+#ifdef CONFIG_CAMERA_CIS_GW1_OBJ
 extern int fimc_is_sensor_module_gw1_init(void);
+extern int sensor_cis_gw1_init(void);
+#endif
+#ifdef CONFIG_CAMERA_CIS_GM2_OBJ
+extern int fimc_is_sensor_module_gm2_init(void);
+extern int sensor_cis_gm2_init(void);
+#endif
 extern int fimc_is_sensor_module_4ha_init(void);
 extern int fimc_is_sensor_module_gc5035_init(void);
+#ifdef CONFIG_CAMERA_CIS_IMX616_OBJ
 extern int fimc_is_sensor_module_imx616_init(void);
+extern int sensor_cis_imx616_init(void);
+#endif
+#ifdef CONFIG_CAMERA_CIS_HI2021Q_OBJ
+extern int fimc_is_sensor_module_hi2021q_init(void);
+extern int sensor_cis_hi2021q_init(void);
+#endif
 extern int fimc_is_sensor_init(void);
 extern int sensor_cis_4ha_init(void);
-extern int sensor_cis_imx616_init(void);
-extern int sensor_cis_gw1_init(void);
 extern int sensor_cis_gc5035_init(void);
 extern int sensor_flash_sm5713_init(void);
 extern int sensor_paf_pafstat_init(void);
@@ -2003,26 +2020,56 @@ static int __init fimc_is_module_init(void)
 	}
 	spi_register_driver(&fimc_is_spi0_driver);
 	spi_register_driver(&fimc_is_spi1_driver);
+#ifdef CONFIG_CAMERA_ACT_DW9817_OBJ
 	i2c_add_driver(&actuator_dw9817_driver);
+#endif
+#ifdef CONFIG_CAMERA_ACT_DW9808_OBJ
+	i2c_add_driver(&actuator_dw9808_driver);
+#endif
 	sensor_eeprom_load();
 	fimc_is_sensor_init();
 	sensor_cis_4ha_init();
+#ifdef CONFIG_CAMERA_CIS_IMX616_OBJ
 	sensor_cis_imx616_init();
+#endif
+#ifdef CONFIG_CAMERA_CIS_HI2021Q_OBJ
+	sensor_cis_hi2021q_init();
+#endif
+#ifdef CONFIG_CAMERA_CIS_GW1_OBJ
 	sensor_cis_gw1_init();
+#endif
+#ifdef CONFIG_CAMERA_CIS_GM2_OBJ
+	sensor_cis_gm2_init();
+#endif
 	sensor_cis_gc5035_init();
 	sensor_flash_sm5713_init();
 	sensor_paf_pafstat_init();
+#ifdef CONFIG_CAMERA_CIS_GW1_OBJ
 	fimc_is_sensor_module_gw1_init();
+#endif
+#ifdef CONFIG_CAMERA_CIS_GM2_OBJ
+	fimc_is_sensor_module_gm2_init();
+#endif
 	fimc_is_sensor_module_4ha_init();
 	fimc_is_sensor_module_gc5035_init();
+#ifdef CONFIG_CAMERA_CIS_IMX616_OBJ
 	fimc_is_sensor_module_imx616_init();
+#endif
+#ifdef CONFIG_CAMERA_CIS_HI2021Q_OBJ
+	fimc_is_sensor_module_hi2021q_init();
+#endif
 	return 0;
 }
 
 static void __exit fimc_is_module_exit(void)
 {
 	sensor_eeprom_unload();
+#ifdef CONFIG_CAMERA_ACT_DW9817_OBJ
 	i2c_del_driver(&actuator_dw9817_driver);
+#endif
+#ifdef CONFIG_CAMERA_ACT_DW9808_OBJ
+	i2c_del_driver(&actuator_dw9808_driver);
+#endif
 	spi_unregister_driver(&fimc_is_spi1_driver);
 	spi_unregister_driver(&fimc_is_spi0_driver);
 	platform_driver_unregister(&fimc_is_driver);

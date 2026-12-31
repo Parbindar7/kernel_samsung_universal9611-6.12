@@ -49,7 +49,6 @@ int accel_icm42605m_do_calibrate(struct ssp_data *data, int enable)
 	int iSum[3] = { 0, };
 	int ret = 0;
 	struct file *cal_filp = NULL;
-	mm_segment_t old_fs;
 	struct sensor_delay backup_delay = data->delay[SENSOR_TYPE_ACCELEROMETER];
 	bool change_delay = false;
 
@@ -103,19 +102,15 @@ int accel_icm42605m_do_calibrate(struct ssp_data *data, int enable)
 	ssp_info("do accel calibrate %d, %d, %d",
 	         data->accelcal.x, data->accelcal.y, data->accelcal.z);
 
-	old_fs = get_fs();
-	set_fs(KERNEL_DS);
-
 	cal_filp = filp_open(CALIBRATION_FILE_PATH,
 	                     O_CREAT | O_TRUNC | O_WRONLY, 0660);
 	if (IS_ERR(cal_filp)) {
 		pr_err("[SSP]: %s - Can't open calibration file\n", __func__);
-		set_fs(old_fs);
 		ret = PTR_ERR(cal_filp);
 		return ret;
 	}
 
-	ret = vfs_write(cal_filp, (char *)&data->accelcal, 3 * sizeof(int), &cal_filp->f_pos);
+	ret = kernel_write(cal_filp, (char *)&data->accelcal, 3 * sizeof(int), &cal_filp->f_pos);
 	if (ret != 3 * sizeof(int)) {
 		pr_err("[SSP]: %s - Can't write the accelcal to file\n",
 		       __func__);
@@ -123,7 +118,6 @@ int accel_icm42605m_do_calibrate(struct ssp_data *data, int enable)
 	}
 
 	filp_close(cal_filp, current->files);
-	set_fs(old_fs);
 	set_accel_cal(data);
 	return ret;
 }

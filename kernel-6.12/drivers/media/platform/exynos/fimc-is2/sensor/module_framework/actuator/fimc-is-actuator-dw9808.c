@@ -658,19 +658,31 @@ p_err:
 	return ret;
 }
 
+static long sensor_dw9808_actuator_ioctl(struct v4l2_subdev *subdev,
+					 unsigned int cmd, void *arg)
+{
+	switch (cmd) {
+	case VIDIOC_G_CTRL:
+		return sensor_dw9808_actuator_g_ctrl(subdev, arg);
+	case VIDIOC_S_CTRL:
+		return sensor_dw9808_actuator_s_ctrl(subdev, arg);
+	default:
+		return -EINVAL;
+	}
+}
+
 static const struct v4l2_subdev_core_ops core_ops = {
 	.init = sensor_dw9808_actuator_init,
-	.g_ctrl = sensor_dw9808_actuator_g_ctrl,
-	.s_ctrl = sensor_dw9808_actuator_s_ctrl,
+	.ioctl = sensor_dw9808_actuator_ioctl,
 };
 
 static const struct v4l2_subdev_ops subdev_ops = {
 	.core = &core_ops,
 };
 
-int sensor_dw9808_actuator_probe(struct i2c_client *client,
-		const struct i2c_device_id *id)
+int sensor_dw9808_actuator_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	int ret = 0;
 	struct fimc_is_core *core= NULL;
 	struct v4l2_subdev *subdev_actuator = NULL;
@@ -684,7 +696,9 @@ int sensor_dw9808_actuator_probe(struct i2c_client *client,
 	u32 sensor_id_len;
 	int i = 0;
 
-	BUG_ON(!fimc_is_dev);
+	(void)id;
+	if (!fimc_is_dev)
+		return -EPROBE_DEFER;
 	BUG_ON(!client);
 
 	core = (struct fimc_is_core *)dev_get_drvdata(fimc_is_dev);
@@ -761,11 +775,8 @@ p_err:
 	return ret;
 }
 
-static int sensor_dw9808_actuator_remove(struct i2c_client *client)
+static void sensor_dw9808_actuator_remove(struct i2c_client *client)
 {
-	int ret = 0;
-
-	return ret;
 }
 
 static const struct of_device_id exynos_fimc_is_dw9808_match[] = {
@@ -781,7 +792,7 @@ static const struct i2c_device_id actuator_dw9808_idt[] = {
 	{},
 };
 
-static struct i2c_driver actuator_dw9808_driver = {
+struct i2c_driver actuator_dw9808_driver = {
 	.driver = {
 		.name	= ACTUATOR_NAME,
 		.owner	= THIS_MODULE,
@@ -791,4 +802,6 @@ static struct i2c_driver actuator_dw9808_driver = {
 	.remove	= sensor_dw9808_actuator_remove,
 	.id_table = actuator_dw9808_idt
 };
+#ifndef MODULE
 module_i2c_driver(actuator_dw9808_driver);
+#endif

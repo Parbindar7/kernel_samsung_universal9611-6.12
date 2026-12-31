@@ -1738,9 +1738,9 @@ static struct fimc_is_cis_ops cis_ops_hi2021q = {
 	.cis_data_calculation = sensor_hi2021q_cis_data_calc,
 };
 
-int cis_hi2021q_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_hi2021q_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	int ret = 0;
 	bool use_pdaf = false;
 	struct fimc_is_core *core = NULL;
@@ -1756,8 +1756,10 @@ int cis_hi2021q_probe(struct i2c_client *client,
 	struct device_node *dnode;
 	int i;
 
+	(void)id;
 	FIMC_BUG(!client);
-	FIMC_BUG(!fimc_is_dev);
+	if (!fimc_is_dev)
+		return -EPROBE_DEFER;
 
 	core = (struct fimc_is_core *)dev_get_drvdata(fimc_is_dev);
 	if (!core) {
@@ -1918,7 +1920,11 @@ static struct i2c_driver sensor_cis_hi2021q_driver = {
 	.id_table = sensor_cis_hi2021q_idt
 };
 
+#ifdef MODULE
+int __init sensor_cis_hi2021q_init(void)
+#else
 static int __init sensor_cis_hi2021q_init(void)
+#endif
 {
 	int ret;
 
@@ -1929,4 +1935,6 @@ static int __init sensor_cis_hi2021q_init(void)
 
 	return ret;
 }
+#ifndef MODULE
 late_initcall_sync(sensor_cis_hi2021q_init);
+#endif

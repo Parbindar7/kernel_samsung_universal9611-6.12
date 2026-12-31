@@ -99,12 +99,15 @@ fimc-is-objs += fimc-is-device-csi_v4.o \
 	ischain/setup-fimc-is-module.o \
 	sensor/csi2/fimc-is-hw-csi-v5_1.o \
 	sensor/fimc-is-helper-i2c.o \
-	sensor/module_framework/actuator/fimc-is-actuator-dw9817.o \
+	$(if $(CONFIG_CAMERA_ACT_DW9817_OBJ),sensor/module_framework/actuator/fimc-is-actuator-dw9817.o) \
+	$(if $(CONFIG_CAMERA_ACT_DW9808_OBJ),sensor/module_framework/actuator/fimc-is-actuator-dw9808.o) \
 	sensor/module_framework/actuator/fimc-is-helper-actuator-i2c.o \
 	sensor/module_framework/cis/fimc-is-cis-4ha.o \
 	sensor/module_framework/cis/fimc-is-cis-gc5035.o \
-	sensor/module_framework/cis/fimc-is-cis-gw1.o \
-	sensor/module_framework/cis/fimc-is-cis-imx616.o \
+	$(if $(CONFIG_CAMERA_CIS_GW1_OBJ),sensor/module_framework/cis/fimc-is-cis-gw1.o) \
+	$(if $(CONFIG_CAMERA_CIS_GM2_OBJ),sensor/module_framework/cis/fimc-is-cis-gm2.o) \
+	$(if $(CONFIG_CAMERA_CIS_IMX616_OBJ),sensor/module_framework/cis/fimc-is-cis-imx616.o) \
+	$(if $(CONFIG_CAMERA_CIS_HI2021Q_OBJ),sensor/module_framework/cis/fimc-is-cis-hi2021q.o) \
 	sensor/module_framework/cis/fimc-is-cis.o \
 	sensor/module_framework/companion/fimc-is-companion.o \
 	sensor/module_framework/fimc-is-control-actuator.o \
@@ -116,8 +119,10 @@ fimc-is-objs += fimc-is-device-csi_v4.o \
 	sensor/module_framework/modules/fimc-is-device-module-4ha.o \
 	sensor/module_framework/modules/fimc-is-device-module-base.o \
 	sensor/module_framework/modules/fimc-is-device-module-gc5035.o \
-	sensor/module_framework/modules/fimc-is-device-module-gw1.o \
-	sensor/module_framework/modules/fimc-is-device-module-imx616.o \
+	$(if $(CONFIG_CAMERA_CIS_GW1_OBJ),sensor/module_framework/modules/fimc-is-device-module-gw1.o) \
+	$(if $(CONFIG_CAMERA_CIS_GM2_OBJ),sensor/module_framework/modules/fimc-is-device-module-gm2.o) \
+	$(if $(CONFIG_CAMERA_CIS_IMX616_OBJ),sensor/module_framework/modules/fimc-is-device-module-imx616.o) \
+	$(if $(CONFIG_CAMERA_CIS_HI2021Q_OBJ),sensor/module_framework/modules/fimc-is-device-module-hi2021q.o) \
 	sensor/module_framework/pafstat/fimc-is-hw-pafstat-v1_0.o \
 	sensor/module_framework/pafstat/fimc-is-pafstat.o \
 	vendor/mcd_v2/crc32.o \

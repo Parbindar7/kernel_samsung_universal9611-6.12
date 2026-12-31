@@ -1996,9 +1996,9 @@ static struct fimc_is_cis_ops cis_ops_gm2 = {
 	.cis_data_calculation = sensor_gm2_cis_data_calc,
 };
 
-int cis_gm2_probe(struct i2c_client *client,
-	const struct i2c_device_id *id)
+int cis_gm2_probe(struct i2c_client *client)
 {
+	const struct i2c_device_id *id = i2c_client_get_device_id(client);
 	int ret = 0;
 	bool use_pdaf = false;
 	struct fimc_is_core *core = NULL;
@@ -2014,8 +2014,10 @@ int cis_gm2_probe(struct i2c_client *client,
 	struct device_node *dnode;
 	int i;
 
+	(void)id;
 	FIMC_BUG(!client);
-	FIMC_BUG(!fimc_is_dev);
+	if (!fimc_is_dev)
+		return -EPROBE_DEFER;
 
 	core = (struct fimc_is_core *)dev_get_drvdata(fimc_is_dev);
 	if (!core) {
@@ -2144,7 +2146,11 @@ static struct i2c_driver sensor_cis_gm2_driver = {
 	.id_table = sensor_cis_gm2_idt
 };
 
+#ifdef MODULE
+int __init sensor_cis_gm2_init(void)
+#else
 static int __init sensor_cis_gm2_init(void)
+#endif
 {
 	int ret;
 
@@ -2155,4 +2161,6 @@ static int __init sensor_cis_gm2_init(void)
 
 	return ret;
 }
+#ifndef MODULE
 late_initcall_sync(sensor_cis_gm2_init);
+#endif
