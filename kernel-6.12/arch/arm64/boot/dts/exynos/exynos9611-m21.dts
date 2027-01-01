@@ -566,7 +566,49 @@
 		};
 	};
 
+	ap_therm_sensor: ap-thermistor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&exynos_adc 0>;
+		io-channel-names = "sensor-channel";
+		temperature-lookup-table =
+			<(-20000) 1528>, <(-15000) 1493>, <(-10000) 1447>,
+			<(-5000) 1393>, <0 1324>, <5000 1245>,
+			<10000 1160>, <15000 1072>, <20000 975>,
+			<25000 869>, <30000 782>, <35000 682>,
+			<40000 605>, <45000 524>, <50000 452>,
+			<55000 389>, <60000 334>, <65000 281>,
+			<70000 241>, <80000 170>, <90000 122>;
+	};
+
+	wf_therm_sensor: wf-thermistor {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		io-channels = <&exynos_adc 6>;
+		io-channel-names = "sensor-channel";
+		temperature-lookup-table =
+			<(-20000) 1542>, <(-15000) 1506>, <(-10000) 1460>,
+			<(-5000) 1404>, <0 1337>, <5000 1259>,
+			<10000 1173>, <15000 1084>, <20000 985>,
+			<25000 882>, <30000 790>, <35000 693>,
+			<40000 611>, <45000 530>, <50000 460>,
+			<55000 395>, <60000 340>, <65000 287>,
+			<70000 245>, <80000 174>, <90000 124>;
+	};
+
 	thermal-zones {
+		ap_therm {
+			polling-delay = <1000>;
+			polling-delay-passive = <250>;
+			thermal-sensors = <&ap_therm_sensor>;
+		};
+
+		wf_therm {
+			polling-delay = <2000>;
+			polling-delay-passive = <500>;
+			thermal-sensors = <&wf_therm_sensor>;
+		};
+
 		LITTLE {
 			polling-delay = <1000>;
 			polling-delay-passive = <0>;
@@ -699,14 +741,13 @@
 			polling-delay = <1000>;
 			polling-delay-passive = <50>;
 			thermal-sensors = <&tmu 2>;
-			governor = "power_allocator";
-			sustainable-power = <2500>;
+			governor = "user_space";
 
 			trips {
 				big_switch_on: big-switch-on {
 					temperature = <63000>;
 					hysteresis = <2000>;
-					type = "passive";
+					type = "active";
 				};
 				big_control_temp: big-control-temp {
 					temperature = <83000>;

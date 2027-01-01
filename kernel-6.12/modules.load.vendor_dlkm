@@ -6,6 +6,7 @@ camerapp.ko
 et5xx.ko
 exynos9610_input_boost.ko
 exynos_adc.ko
+thermal-generic-adc.ko
 exynos_g2d.ko
 exynos_mfc.ko
 exynos_smfc.ko
