@@ -2904,6 +2904,11 @@ int fimc_is_sensor_g_bratio(struct fimc_is_device_sensor *device)
 		BINNING(module->active_height, device->image.window.height));
 	/* sensor binning only support natural number */
 	binning = (binning / 1000) * 1000;
+	/* Do not round up binning past what fits the active sensor window */
+	while (binning > 1000 &&
+	       (module->active_width / (binning / 1000) < device->image.window.width ||
+		module->active_height / (binning / 1000) < device->image.window.height))
+		binning -= 1000;
 
 	if (device->image.window.width == 752 && device->image.window.height == 1328)
 		binning = 1000;
